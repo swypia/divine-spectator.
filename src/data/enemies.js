@@ -18,7 +18,7 @@ export const ENEMIES = {
     lungeSpeed: 430,
     recover: 800, // ms it is vulnerable and helpless after lunging
     hitRadius: 46,
-    displayHeight: 84,
-    bodyRadius: 18,
+    displayHeight: 52, // used for health bar and text placement
+    bodyRadius: 16,
   },
 };

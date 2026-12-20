@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { bus } from '../core/eventBus.js';
-import { fitCircleBody, setSpriteHeight } from '../core/util.js';
+import { makeHitbox } from '../core/util.js';
+import CrawlerRig from '../art/CrawlerRig.js';
 
 // A monster with a small state machine:
 //   idle -> chase -> windup (warning!) -> lunge -> recover (open to attack) -> chase
@@ -12,12 +13,12 @@ export default class Enemy {
     this.hp = def.hp;
     this.maxHp = def.hp;
     this.dead = false;
+    this.height = def.displayHeight;
 
-    this.shadow = scene.add.image(x, y, 'shadow').setAlpha(0.45);
-    this.sprite = scene.physics.add.sprite(x, y, 'enemy');
-    setSpriteHeight(this.sprite, def.displayHeight);
-    fitCircleBody(this.sprite, def.bodyRadius);
-    this.sprite.setCollideWorldBounds(true);
+    this.shadow = scene.add.image(x, y, 'shadow').setScale(1.2, 1);
+    this.sprite = makeHitbox(scene, x, y, def.bodyRadius); // invisible physics body
+    this.rig = new CrawlerRig(scene, x, y); // the visible animated monster
+    this.facing = 1;
 
     this.state = 'idle';
     this.stateUntil = 0;
@@ -25,10 +26,6 @@ export default class Enemy {
     this.cooldownUntil = 0;
     this.hitDone = false;
     this.lockDir = new Phaser.Math.Vector2(1, 0);
-  }
-
-  get height() {
-    return this.sprite.displayHeight;
   }
 
   update(time, player, playerDead) {
@@ -101,30 +98,36 @@ export default class Enemy {
 
     // Face the player when aware of them, otherwise face where we're moving
     if (this.state === 'idle') {
-      if (Math.abs(s.body.velocity.x) > 10) s.setFlipX(s.body.velocity.x < 0);
-    } else if (this.state !== 'lunge') {
-      s.setFlipX(dx < 0);
+      if (Math.abs(s.body.velocity.x) > 10) this.facing = s.body.velocity.x < 0 ? -1 : 1;
+    } else if (this.state !== 'lunge' && this.state !== 'stagger') {
+      this.facing = dx < 0 ? -1 : 1;
     }
 
-    this.shadow.setPosition(s.x, s.y + this.height * 0.38);
-    this.shadow.setDepth(s.y - 1);
-    s.setDepth(s.y + this.height * 0.4);
+    // Windup pulses a warning glow
+    if (this.state === 'windup') {
+      this.rig.setGlow(0xff3355, 0.45 + 0.35 * Math.sin(time / 40));
+    }
+
+    const speed = Math.hypot(s.body.velocity.x, s.body.velocity.y);
+    this.rig.update(time, this.state, speed, this.facing);
+    this.rig.root.setPosition(s.x, s.y).setDepth(s.y);
+    this.shadow.setPosition(s.x, s.y + 2).setDepth(s.y - 1);
   }
 
   startWindup(time, dx, dy, dist) {
     this.state = 'windup';
     this.stateUntil = time + this.def.windup;
     this.lockDir.set(dx / dist, dy / dist);
-    this.sprite.setTint(0xff6677);
-    this.scene.floatText(this.sprite.x, this.sprite.y - this.height * 0.6, '!', '#ff5566', 30);
+    this.scene.floatText(this.sprite.x, this.sprite.y - this.height - 10, '!', '#ff5566', 30);
   }
 
   startLunge(time) {
     this.state = 'lunge';
     this.stateUntil = time + this.def.lunge;
     this.hitDone = false;
-    this.sprite.clearTint();
+    this.rig.setGlow(null);
     this.sprite.setVelocity(this.lockDir.x * this.def.lungeSpeed, this.lockDir.y * this.def.lungeSpeed);
+    this.facing = this.lockDir.x < 0 ? -1 : 1;
   }
 
   takeHit(amount, fromX, fromY, time) {
@@ -140,26 +143,24 @@ export default class Enemy {
     this.stateUntil = time + 170;
     const a = Math.atan2(s.y - fromY, s.x - fromX);
     s.setVelocity(Math.cos(a) * 230, Math.sin(a) * 230);
-    s.setTintFill(0xffffff);
-    this.scene.time.delayedCall(90, () => {
-      if (!this.dead) s.clearTint();
-    });
+    this.rig.flash(0xffffff, 90);
   }
 
   die() {
     this.dead = true;
     const s = this.sprite;
     s.body.enable = false;
-    s.clearTint();
+    this.rig.setGlow(null);
     bus.emit('enemy-killed', this.def.id);
     this.scene.onEnemyKilled(this);
     this.scene.tweens.add({
-      targets: [s, this.shadow],
+      targets: [this.rig.root, this.shadow],
       alpha: 0,
-      duration: 350,
+      duration: 400,
       onComplete: () => {
-        s.destroy();
+        this.rig.root.destroy();
         this.shadow.destroy();
+        s.destroy();
       },
     });
   }

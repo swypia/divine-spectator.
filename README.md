@@ -14,10 +14,11 @@ System-based fantasy action RPG. Phaser 3 + Vite. Single-player, offline.
    To try it on your phone, open the "Network" address it prints while your
    phone is on the same Wi-Fi.
 
-## Controls (Milestone 1)
+## Controls
 
 - Move: WASD or arrow keys, or the left half of the screen on touch devices
 - Sprint: hold SHIFT, or the RUN button on touch
+- Attack: SPACE or J, or the ATK button on touch
 - Interact: E, or the USE button on touch (stand near the glowing shrine)
 - ESC: back to the menu (progress is saved)
 
@@ -25,15 +26,20 @@ System-based fantasy action RPG. Phaser 3 + Vite. Single-player, offline.
 
     src/core/      config numbers, event bus, save manager
     src/scenes/    Boot (placeholder art), Menu, Game (world), UI (HUD/touch)
-    src/entities/  (next milestone) player + enemies
-    src/systems/   (next milestones) combat, stats, loot, quests, divine
-    src/data/      (next milestones) JSON for items, monsters, skills, gods
-
-## Placeholder art
+    src/art/       textures.js (floor, pillar, shrine), HeroRig.js, CrawlerRig.js (animated characters)
+    src/entities/  Enemy.js (monster AI)
+    src/systems/   stats.js (levels, damage maths); later: loot, quests, divine
+    src/data/      enemies.js; later: items, skills, gods
 
 All art is generated in code in `src/scenes/BootScene.js`. To replace a
 texture later, load a PNG with the same key ('player', 'floor', 'pillar',
 'shrine') and delete its drawing code. Nothing else needs to change.
+
+## Art
+
+All art is drawn in code: characters are built from separate moving parts
+(legs, arms, sword...) so they animate smoothly. To restyle a character, edit
+its file in `src/art/`.
 
 ## Saving
 

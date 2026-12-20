@@ -1,16 +1,18 @@
 import Phaser from 'phaser';
-import { WORLD } from '../core/config.js';
+import { WORLD, PLAYER_BASE } from '../core/config.js';
 import { loadSave, newSave, writeSave } from '../core/saveManager.js';
 import { bus } from '../core/eventBus.js';
-import { fitCircleBody, setSpriteHeight } from '../core/util.js';
-import { PLAYER_BASE } from '../core/config.js';
+import { makeHitbox } from '../core/util.js';
 import {
   COMBAT, applyLevelStats, calcPlayerDamage, calcDamageTaken,
 } from '../systems/stats.js';
 import { ENEMIES } from '../data/enemies.js';
 import Enemy from '../entities/Enemy.js';
+import HeroRig from '../art/HeroRig.js';
 
-// The world. Milestone 2: movement + real-time combat.
+const ATTACK_ANIM_MS = 280; // how long the sword swing animation plays
+
+// The world: movement + real-time combat.
 // The UI (bars, buttons) lives in UIScene and talks to this scene through
 // the registry ("shared notebook") and the event bus.
 export default class GameScene extends Phaser.Scene {
@@ -30,15 +32,10 @@ export default class GameScene extends Phaser.Scene {
 
     // --- World ---
     this.physics.world.setBounds(0, 0, WORLD.width, WORLD.height);
-    const fw = this.textures.get('floor').getSourceImage().width;
-    const tileTarget = fw >= 512 ? 256 : fw; // big art tiles are shown at 256px
-    this.add
-      .tileSprite(0, 0, WORLD.width, WORLD.height, 'floor')
-      .setOrigin(0)
-      .setTileScale(tileTarget / fw)
-      .setDepth(-100000);
+    this.add.tileSprite(0, 0, WORLD.width, WORLD.height, 'floor').setOrigin(0).setDepth(-100000);
 
-    // Obstacles: fixed pseudo-random layout so the map is the same every run
+    // Pillars: a visible picture plus an invisible solid box at its base.
+    // Fixed pseudo-random layout so the map is the same every run.
     this.pillars = this.physics.add.staticGroup();
     const rand = new Phaser.Math.RandomDataGenerator(['divine']);
     const cx = WORLD.width / 2, cy = WORLD.height / 2;
@@ -46,20 +43,21 @@ export default class GameScene extends Phaser.Scene {
       const x = rand.between(100, WORLD.width - 100);
       const y = rand.between(100, WORLD.height - 100);
       if (Phaser.Math.Distance.Between(x, y, cx, cy) < 220) continue; // keep spawn clear
-      this.pillars.create(x, y, 'pillar').setDepth(y);
+      this.add.image(x, y, 'pillar').setOrigin(0.5, 0.9).setDepth(y);
+      this.pillars.create(x, y - 6, 'hitbox').setVisible(false).setDisplaySize(40, 22).refreshBody();
     }
 
     // Interactable shrine near the spawn
-    this.shrine = this.physics.add.staticImage(cx + 160, cy - 60, 'shrine').setDepth(cy - 60);
-    this.tweens.add({ targets: this.shrine, alpha: 0.6, duration: 900, yoyo: true, repeat: -1 });
+    this.shrine = this.add.image(cx + 160, cy - 60, 'shrine').setOrigin(0.5, 0.93).setDepth(cy - 60);
+    this.tweens.add({ targets: this.shrine, alpha: 0.75, duration: 900, yoyo: true, repeat: -1 });
     this.shrineUses = 0;
 
-    // --- Player ---
-    this.playerShadow = this.add.image(p.x, p.y, 'shadow').setAlpha(0.5);
-    this.player = this.physics.add.sprite(p.x, p.y, 'player');
-    setSpriteHeight(this.player, 84);
-    fitCircleBody(this.player, 16);
-    this.player.setCollideWorldBounds(true);
+    // --- Player: invisible physics body + animated rig that follows it ---
+    this.playerShadow = this.add.image(p.x, p.y, 'shadow');
+    this.player = makeHitbox(this, p.x, p.y, 14);
+    this.rig = new HeroRig(this, p.x, p.y);
+    this.facingRight = true;
+    this.attackStartAt = -99999;
     this.physics.add.collider(this.player, this.pillars);
 
     // Shared state read by the UI
@@ -106,6 +104,7 @@ export default class GameScene extends Phaser.Scene {
     // --- Camera ---
     this.cameras.main.setBounds(0, 0, WORLD.width, WORLD.height);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+    this.cameras.main.setFollowOffset(0, 30);
 
     // --- Keyboard ---
     this.cursors = this.input.keyboard.createCursorKeys();
@@ -133,7 +132,7 @@ export default class GameScene extends Phaser.Scene {
     if (!this.continueGame) {
       bus.emit(
         'notify',
-        '[ SYSTEM ]\nThe System has chosen you.\nRift Crawlers lurk nearby. Time your attacks:\nthey flash red before they lunge.',
+        '[ SYSTEM ]\nThe System has chosen you.\nRift Crawlers lurk nearby. Time your attacks:\nthey glow red before they lunge.',
       );
     }
   }
@@ -178,13 +177,14 @@ export default class GameScene extends Phaser.Scene {
     const s = this.state;
     if (s.dead || time < this.nextAttackAt) return;
     if (s.stamina < COMBAT.attackStaminaCost) {
-      this.floatText(this.player.x, this.player.y - 60, 'No stamina', '#4fd18b', 16);
+      this.floatText(this.player.x, this.player.y - 100, 'No stamina', '#4fd18b', 16);
       this.nextAttackAt = time + 300;
       return;
     }
     s.stamina -= COMBAT.attackStaminaCost;
     this.lastSprintAt = time; // attacking pauses stamina regen briefly
     this.nextAttackAt = time + COMBAT.attackCooldown;
+    this.attackStartAt = time;
 
     // Aim: snap to the nearest enemy if one is close, otherwise swing the way we face
     const target = this.nearestEnemy(COMBAT.autoAimRange);
@@ -192,7 +192,7 @@ export default class GameScene extends Phaser.Scene {
       ? Math.atan2(target.sprite.y - this.player.y, target.sprite.x - this.player.x)
       : Math.atan2(this.facing.y, this.facing.x);
     this.facing.set(Math.cos(aim), Math.sin(aim));
-    this.player.setFlipX(Math.cos(aim) < 0);
+    this.facingRight = Math.cos(aim) >= 0;
 
     this.drawSlash(aim);
 
@@ -210,7 +210,7 @@ export default class GameScene extends Phaser.Scene {
       const { amount, crit } = calcPlayerDamage(s, e.def);
       e.takeHit(amount, this.player.x, this.player.y, time);
       this.floatText(
-        e.sprite.x, e.sprite.y - e.height * 0.55,
+        e.sprite.x, e.sprite.y - e.height - 8,
         crit ? `${amount}!` : `${amount}`, crit ? '#ffd76a' : '#ffffff', crit ? 30 : 22,
       );
       hitAny = true;
@@ -220,7 +220,7 @@ export default class GameScene extends Phaser.Scene {
 
   drawSlash(aim) {
     const g = this.add.graphics().setDepth(1e6 - 1);
-    const px = this.player.x, py = this.player.y;
+    const px = this.player.x, py = this.player.y - 30; // chest height
     g.lineStyle(10, 0xbfe0ff, 0.9);
     g.beginPath();
     g.arc(px, py, COMBAT.attackRange * 0.8, aim - COMBAT.attackHalfArc, aim + COMBAT.attackHalfArc);
@@ -243,13 +243,12 @@ export default class GameScene extends Phaser.Scene {
     this.invulnUntil = now + COMBAT.invulnMs;
     this.lastDamageAt = now;
 
-    this.floatText(this.player.x, this.player.y - 60, `-${dmg}`, '#ff5566', 26);
+    this.floatText(this.player.x, this.player.y - 100, `-${dmg}`, '#ff5566', 26);
     this.cameras.main.shake(150, 0.007);
-    this.player.setTintFill(0xff4455);
-    this.time.delayedCall(110, () => this.player.active && this.player.clearTint());
+    this.rig.flash(0xff4455, 120);
     this.tweens.add({
-      targets: this.player, alpha: 0.45, duration: 90, yoyo: true, repeat: 3,
-      onComplete: () => this.player.active && !s.dead && this.player.setAlpha(1),
+      targets: this.rig.root, alpha: 0.45, duration: 90, yoyo: true, repeat: 3,
+      onComplete: () => { if (!s.dead) this.rig.root.setAlpha(1); },
     });
 
     // Knockback away from the attacker
@@ -264,8 +263,8 @@ export default class GameScene extends Phaser.Scene {
     const s = this.state;
     s.dead = true;
     this.player.setVelocity(0, 0);
-    this.tweens.killTweensOf(this.player);
-    this.player.setAlpha(0.4);
+    this.tweens.killTweensOf(this.rig.root);
+    this.rig.root.setAlpha(0.5);
     const loss = Math.floor(s.xp * COMBAT.defeatXpLossPct);
     bus.emit(
       'notify',
@@ -277,7 +276,7 @@ export default class GameScene extends Phaser.Scene {
       s.stamina = s.maxStamina;
       s.dead = false;
       this.player.setPosition(WORLD.width / 2, WORLD.height / 2);
-      this.player.setAlpha(1);
+      this.rig.root.setAlpha(1);
       this.invulnUntil = this.time.now + 1500; // brief safety after respawn
       this.lastDamageAt = this.time.now;
       this.save();
@@ -287,7 +286,7 @@ export default class GameScene extends Phaser.Scene {
   onEnemyKilled(enemy) {
     const s = this.state;
     s.xp += enemy.def.xp;
-    this.floatText(enemy.sprite.x, enemy.sprite.y - 70, `+${enemy.def.xp} EXP`, '#e0b84a', 18);
+    this.floatText(enemy.sprite.x, enemy.sprite.y - enemy.height - 30, `+${enemy.def.xp} EXP`, '#e0b84a', 18);
     this.enemies = this.enemies.filter((e) => e !== enemy);
 
     let leveled = false;
@@ -303,7 +302,7 @@ export default class GameScene extends Phaser.Scene {
         'notify',
         `[ SYSTEM ]\nLEVEL UP!  Lv ${s.level}\nHP ${s.maxHp}   STR ${s.strength}   VIT ${s.vitality}`,
       );
-      this.floatText(this.player.x, this.player.y - 80, 'LEVEL UP!', '#7fd0ff', 30);
+      this.floatText(this.player.x, this.player.y - 120, 'LEVEL UP!', '#7fd0ff', 30);
     }
     this.save();
   }
@@ -348,10 +347,7 @@ export default class GameScene extends Phaser.Scene {
     }
     if (moving) {
       this.facing.set(ix, iy).normalize();
-      if (Math.abs(ix) > 0.15) this.player.setFlipX(ix < 0);
-      this.player.setAngle(Math.sin(time / 90) * 4); // little walk wobble
-    } else {
-      this.player.setAngle(0);
+      if (Math.abs(ix) > 0.15) this.facingRight = ix > 0;
     }
 
     // --- Attack ---
@@ -370,17 +366,24 @@ export default class GameScene extends Phaser.Scene {
     // --- Enemies ---
     for (const e of this.enemies) e.update(time, this.player, s.dead);
 
-    // --- Player visuals: depth sorting + shadow ---
-    this.player.setDepth(this.player.y + this.player.displayHeight * 0.4);
-    this.playerShadow.setPosition(this.player.x, this.player.y + this.player.displayHeight * 0.38);
-    this.playerShadow.setDepth(this.player.y - 1);
+    // --- Player visuals: rig follows the body; depth sorting + shadow ---
+    const attackT = (time - this.attackStartAt) / ATTACK_ANIM_MS;
+    this.rig.update(time, {
+      moving: moving && !s.dead,
+      sprint: sprinting,
+      attackT: attackT >= 0 && attackT < 1 ? attackT : -1,
+      facing: this.facingRight ? 1 : -1,
+      dead: s.dead,
+    });
+    this.rig.root.setPosition(this.player.x, this.player.y).setDepth(this.player.y);
+    this.playerShadow.setPosition(this.player.x, this.player.y + 2).setDepth(this.player.y - 1);
 
     // --- Enemy health bars ---
     const g = this.barGfx;
     g.clear();
     for (const e of this.enemies) {
       if (e.dead || e.hp >= e.maxHp) continue;
-      const w = 50, x = e.sprite.x - w / 2, y = e.sprite.y - e.height * 0.62;
+      const w = 50, x = e.sprite.x - w / 2, y = e.sprite.y - e.height - 14;
       g.fillStyle(0x000000, 0.7).fillRect(x - 1, y - 1, w + 2, 8);
       g.fillStyle(0xd9435a, 1).fillRect(x, y, w * (e.hp / e.maxHp), 6);
     }
