@@ -30,6 +30,14 @@ export default class UIScene extends Phaser.Scene {
     this.createNotification();
     this.createTouchControls();
 
+    if (!this.isTouch) {
+      this.add
+        .text(GAME_WIDTH / 2, GAME_HEIGHT - 16, 'WASD move   SHIFT run   SPACE / J attack   E use', {
+          fontFamily: FONT, fontSize: '14px', color: COLORS.textDim,
+        })
+        .setOrigin(0.5);
+    }
+
     this.notifyHandler = (msg) => this.showNotification(msg);
     bus.on('notify', this.notifyHandler);
     this.events.once('shutdown', () => bus.off('notify', this.notifyHandler));
@@ -74,8 +82,10 @@ export default class UIScene extends Phaser.Scene {
     this.stick = { pointerId: null, baseX: 0, baseY: 0, x: 0, y: 0, active: false };
     if (!this.isTouch) return;
 
-    this.sprintBtn = this.makeRoundButton(GAME_WIDTH - 90, GAME_HEIGHT - 80, 'RUN', 'touchSprint', true);
-    this.useBtn = this.makeRoundButton(GAME_WIDTH - 90, GAME_HEIGHT - 190, 'USE', 'touchInteract', false);
+    // ATTACK is big and sits where the right thumb rests
+    this.makeRoundButton(GAME_WIDTH - 95, GAME_HEIGHT - 105, 'ATK', 'touchAttack', false, 55, 0x5a1a2a);
+    this.makeRoundButton(GAME_WIDTH - 205, GAME_HEIGHT - 55, 'RUN', 'touchSprint', true, 38);
+    this.makeRoundButton(GAME_WIDTH - 205, GAME_HEIGHT - 150, 'USE', 'touchInteract', false, 34);
 
     this.input.on('pointerdown', (ptr) => {
       if (this.stick.active || ptr.x > GAME_WIDTH * 0.5) return;
@@ -97,14 +107,21 @@ export default class UIScene extends Phaser.Scene {
     this.input.on('pointerupoutside', release);
   }
 
-  makeRoundButton(x, y, label, registryKey, hold) {
-    const c = this.add.circle(x, y, 40, 0x1a1a3d, 0.7).setStrokeStyle(2, COLORS.panelBorder).setInteractive();
-    this.add.text(x, y, label, { fontFamily: FONT, fontSize: '18px', color: COLORS.text }).setOrigin(0.5);
-    c.on('pointerdown', () => this.registry.set(registryKey, true));
-    if (hold) {
-      c.on('pointerup', () => this.registry.set(registryKey, false));
-      c.on('pointerout', () => this.registry.set(registryKey, false));
-    }
+  makeRoundButton(x, y, label, registryKey, hold, radius = 40, fill = 0x1a1a3d) {
+    const c = this.add.circle(x, y, radius, fill, 0.75).setStrokeStyle(2, COLORS.panelBorder).setInteractive();
+    this.add.text(x, y, label, {
+      fontFamily: FONT, fontSize: radius > 45 ? '22px' : '16px', color: COLORS.text, fontStyle: 'bold',
+    }).setOrigin(0.5);
+    c.on('pointerdown', () => {
+      this.registry.set(registryKey, true);
+      c.setAlpha(0.6);
+    });
+    const up = () => {
+      c.setAlpha(1);
+      if (hold) this.registry.set(registryKey, false);
+    };
+    c.on('pointerup', up);
+    c.on('pointerout', up);
     return c;
   }
 

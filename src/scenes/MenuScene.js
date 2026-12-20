@@ -31,7 +31,7 @@ export default class MenuScene extends Phaser.Scene {
     this.confirming = false;
 
     this.add
-      .text(cx, GAME_HEIGHT - 30, 'Milestone 1: technical foundation', {
+      .text(cx, GAME_HEIGHT - 30, 'Milestone 2: combat', {
         fontFamily: FONT, fontSize: '14px', color: COLORS.textDim,
       })
       .setOrigin(0.5);
