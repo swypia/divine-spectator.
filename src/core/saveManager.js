@@ -1,4 +1,4 @@
-import { PLAYER_BASE, WORLD } from './config.js';
+import { PLAYER_BASE } from './config.js';
 
 // Save system with versioning and a backup copy.
 // Storage: localStorage for now (small data, works offline, works in Capacitor).
@@ -7,15 +7,15 @@ import { PLAYER_BASE, WORLD } from './config.js';
 
 const KEY = 'divine_spectator_save';
 const BACKUP_KEY = KEY + '_backup';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 export function newSave() {
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
     player: {
-      x: WORLD.width / 2,
-      y: WORLD.height / 2,
+      x: 0,
+      z: 0,
       level: PLAYER_BASE.level,
       xp: PLAYER_BASE.xp,
       hp: PLAYER_BASE.maxHp,
@@ -26,17 +26,21 @@ export function newSave() {
   };
 }
 
-// Upgrades old save formats to the current one. Add a step here
-// whenever SAVE_VERSION increases, so old saves never break.
+// Upgrades old save formats to the current one, so old saves never break.
 function migrate(data) {
   if (!data || typeof data !== 'object') return null;
-  if (data.version === SAVE_VERSION) return data;
-  return null; // unknown version: treat as unreadable
+  if (data.version === 1 && data.player) {
+    // v1 used 2D pixel positions. The 3D world uses metres, so restart at the centre.
+    data.player.x = 0;
+    data.player.z = 0;
+    data.version = 2;
+  }
+  return data.version === SAVE_VERSION ? data : null;
 }
 
 function isValid(d) {
   const p = d && d.player;
-  return !!p && [p.x, p.y, p.level, p.xp, p.hp, p.mp, p.stamina].every(Number.isFinite);
+  return !!p && [p.x, p.z, p.level, p.xp, p.hp, p.mp, p.stamina].every(Number.isFinite);
 }
 
 function readKey(key) {

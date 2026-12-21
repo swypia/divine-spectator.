@@ -1,10 +1,9 @@
-// Creates an invisible physics body for a character. The visible, animated
-// character (a "rig") is drawn separately and just follows this body's position.
-// The body sits at the character's feet, which is what you want in a top-down game.
-export function makeHitbox(scene, x, y, radius) {
-  const s = scene.physics.add.sprite(x, y, 'hitbox');
-  s.setVisible(false);
-  s.body.setCircle(radius, s.width / 2 - radius, s.height / 2 - radius);
-  s.setCollideWorldBounds(true);
-  return s;
+// Turns angle `a` toward angle `b` by fraction `t`, taking the short way round.
+export function lerpAngle(a, b, t) {
+  const d = ((((b - a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+  return a + d * t;
+}
+
+export function wrapAngle(a) {
+  return ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
 }

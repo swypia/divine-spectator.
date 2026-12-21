@@ -1,12 +1,13 @@
 // All the maths for stats, leveling and damage lives here.
 // Keeping it in one file makes balancing easy: change a number, the whole game follows.
+// Distances are in metres.
 
 export const COMBAT = {
-  attackRange: 100,
+  attackRange: 2.2,
   attackHalfArc: 1.1, // radians each side of the aim direction (about 63 degrees)
   attackCooldown: 450, // ms
   attackStaminaCost: 8,
-  autoAimRange: 170, // swing snaps to the nearest enemy inside this distance
+  autoAimRange: 3.6, // swing snaps to the nearest enemy inside this distance
   invulnMs: 700, // brief protection after being hit
   regenDelayMs: 4000, // out-of-combat time before HP slowly regenerates
   regenPerSec: 2,
@@ -15,7 +16,7 @@ export const COMBAT = {
 
 // EXP needed to go from `level` to `level + 1`. Grows 40% per level.
 export function xpToNext(level) {
-  return Math.floor(100 * Math.pow(1.4, level - 1));
+  return Math.round(100 * Math.pow(1.4, level - 1));
 }
 
 // Until the stat-point system arrives (Stage 3), each level gives fixed gains.

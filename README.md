@@ -1,47 +1,47 @@
 # Divine Spectator
 
-System-based fantasy action RPG. Phaser 3 + Vite. Single-player, offline.
+System-based fantasy action RPG. Three.js (3D, Albion-style fixed camera) + Vite.
+Single-player, offline.
 
 ## Run it
 
-1. Install Node.js (LTS) from nodejs.org if you don't have it.
-2. In this folder, run:
+    npm install
+    npm run dev
 
-       npm install
-       npm run dev
-
-3. Open the address it prints (usually http://localhost:5173).
-   To try it on your phone, open the "Network" address it prints while your
-   phone is on the same Wi-Fi.
+Open the address it prints. To try it on a phone, use the "Network" address on the
+same Wi-Fi. A push to `main` also deploys to GitHub Pages (see .github/workflows).
 
 ## Controls
 
-- Move: WASD or arrow keys, or the left half of the screen on touch devices
-- Sprint: hold SHIFT, or the RUN button on touch
-- Attack: SPACE or J, or the ATK button on touch
-- Interact: E, or the USE button on touch (stand near the glowing shrine)
-- ESC: back to the menu (progress is saved)
+- Move: WASD / arrows, or the left half of the screen on touch devices
+- Sprint: SHIFT, or the RUN button
+- Attack: SPACE or J, or the ATK button (auto-aims at the nearest enemy)
+- Interact: E, or the USE button (stand near the glowing shrine)
+- ESC / MENU button: back to the menu (progress is saved)
+
+## Real 3D models
+
+Put these in `public/models/`:
+
+    hero.glb      the player (humanoid, animated)
+    monster.glb   the Rift Crawler (animated)
+
+If a file is missing, a built-in stand-in is used. The menu shows which models loaded
+and which animations were recognised (idle, walk, run, attack, hit, death).
+Recommended free CC0 sources: Quaternius "Ultimate Monsters" (glTF) and
+"Universal Animation Library" (GLB).
 
 ## Folder guide
 
-    src/core/      config numbers, event bus, save manager
-    src/scenes/    Boot (placeholder art), Menu, Game (world), UI (HUD/touch)
-    src/art/       textures.js (floor, pillar, shrine), HeroRig.js, CrawlerRig.js (animated characters)
-    src/entities/  Enemy.js (monster AI)
-    src/systems/   stats.js (levels, damage maths); later: loot, quests, divine
-    src/data/      enemies.js; later: items, skills, gods
-
-All art is generated in code in `src/scenes/BootScene.js`. To replace a
-texture later, load a PNG with the same key ('player', 'floor', 'pillar',
-'shrine') and delete its drawing code. Nothing else needs to change.
-
-## Art
-
-All art is drawn in code: characters are built from separate moving parts
-(legs, arms, sword...) so they animate smoothly. To restyle a character, edit
-its file in `src/art/`.
+    src/core/     config, event bus, input (keyboard + touch), save manager
+    src/game/     Game.js (scene, camera, combat), Enemy.js (AI), world.js, physics.js
+    src/art/      actors.js (model loading + animation), procedural.js (stand-ins)
+    src/systems/  stats.js (levels, damage maths)
+    src/data/     enemies.js
+    src/ui/       hud.js
+    public/models real 3D model files
 
 ## Saving
 
-Autosaves every 5 seconds, when you leave the scene, and when the tab is hidden.
-The previous good save is kept as a backup in case the main one is damaged.
+Autosaves every few seconds, on level-up/kills, when leaving the game, and when the
+tab is hidden. The previous good save is kept as a backup.

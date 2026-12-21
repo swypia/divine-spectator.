@@ -2,15 +2,46 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Divine Spectator</title>
-    <style>
-      html, body { margin: 0; height: 100%; background: #07060d; overflow: hidden; touch-action: none; }
-      #game { width: 100%; height: 100%; }
-    </style>
   </head>
   <body>
-    <div id="game"></div>
+    <canvas id="view"></canvas>
+
+    <div id="hud" class="hidden">
+      <div id="panel">
+        <div id="lvl"></div>
+        <div class="bar hp"><i id="hp-fill"></i><span id="hp-txt"></span></div>
+        <div class="bar mp"><i id="mp-fill"></i><span id="mp-txt"></span></div>
+        <div class="bar st"><i id="st-fill"></i><span id="st-txt"></span></div>
+        <div class="bar xp"><i id="xp-fill"></i></div>
+      </div>
+      <div id="notify"></div>
+      <div id="hint" class="hidden"></div>
+    </div>
+    <div id="keys-help" class="hidden">WASD move &nbsp; SHIFT run &nbsp; SPACE / J attack &nbsp; E use &nbsp; ESC menu</div>
+
+    <div id="floaters"></div>
+
+    <div id="touch" class="hidden">
+      <div id="stick-zone"></div>
+      <div id="stick-base"><div id="stick-knob"></div></div>
+      <button id="btn-atk" class="tbtn">ATK</button>
+      <button id="btn-run" class="tbtn">RUN</button>
+      <button id="btn-use" class="tbtn">USE</button>
+      <button id="btn-menu" class="tbtn">MENU</button>
+    </div>
+
+    <div id="menu" class="hidden">
+      <h1>DIVINE SPECTATOR</h1>
+      <p class="sub">[ The Gods are watching ]</p>
+      <button id="btn-continue" class="mbtn hidden">CONTINUE</button>
+      <button id="btn-new" class="mbtn">NEW GAME</button>
+      <p id="model-status"></p>
+    </div>
+
+    <div id="loading">Loading...</div>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
