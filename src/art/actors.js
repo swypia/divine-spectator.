@@ -15,11 +15,11 @@ import { ProceduralHero, ProceduralCrawler } from './procedural.js';
 // Different model packs name their animations differently ("Idle_Loop", "Walk",
 // "Armature|Run"...). For each game state we try these name patterns in order.
 const PATTERNS = {
-  idle: [/^idle/i, /idle/i, /stand/i],
-  walk: [/^walk/i, /walk/i, /^jog/i, /run/i],
-  run: [/^sprint/i, /^run/i, /^jog/i, /run|sprint|jog/i, /^walk/i, /walk/i],
-  attack: [/^attack/i, /attack/i, /slash/i, /swing/i, /punch/i, /bite/i, /melee/i, /sword/i, /combo/i],
-  hit: [/hit/i, /hurt/i, /damage/i, /react/i],
+  idle: [/^idle_loop/i, /^idle/i, /idle/i, /stand/i],
+  walk: [/^walk_loop/i, /^walk/i, /walk/i, /^jog/i, /run/i],
+  run: [/^sprint_loop/i, /^sprint/i, /^run/i, /^jog/i, /run|sprint|jog/i, /^walk/i, /walk/i],
+  attack: [/^sword_attack/i, /^attack/i, /attack/i, /slash/i, /swing/i, /punch/i, /bite/i, /melee/i, /sword/i, /combo/i],
+  hit: [/^hit_chest/i, /hit/i, /hurt/i, /damage/i, /react/i],
   death: [/^death/i, /death/i, /die/i, /dead/i],
 };
 const ONE_SHOT = new Set(['attack', 'hit', 'death']);
