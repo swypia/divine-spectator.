@@ -3,44 +3,102 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#05040a" />
     <title>Divine Spectator</title>
   </head>
   <body>
     <canvas id="view"></canvas>
 
+    <!-- In-game HUD (landscape) -->
     <div id="hud" class="hidden">
+      <div id="chat">
+        <div id="chat-head">
+          <span>DIVINE CHAT</span>
+          <button id="chat-toggle" title="Show / hide chat">–</button>
+        </div>
+        <div id="chat-list"></div>
+      </div>
+
       <div id="panel">
-        <div id="lvl"></div>
+        <div id="pname"><b id="p-name">Hunter</b><span id="p-rank">F</span><span id="p-lvl">Lv 1</span></div>
         <div class="bar hp"><i id="hp-fill"></i><span id="hp-txt"></span></div>
         <div class="bar mp"><i id="mp-fill"></i><span id="mp-txt"></span></div>
         <div class="bar st"><i id="st-fill"></i><span id="st-txt"></span></div>
-        <div class="bar xp"><i id="xp-fill"></i></div>
+        <div class="bar xp"><i id="xp-fill"></i><span id="xp-txt"></span></div>
       </div>
+
+      <div id="topbtns">
+        <button id="btn-system" class="ibtn sys" title="System (Tab / I)">S<b id="sys-badge" class="hidden"></b></button>
+        <button id="btn-fs" class="ibtn" title="Fullscreen">
+          <svg viewBox="0 0 24 24"><path id="fs-path" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+        </button>
+        <button id="btn-menu" class="ibtn" title="Menu (Esc)">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+        </button>
+      </div>
+
+      <div id="location"></div>
       <div id="notify"></div>
       <div id="hint" class="hidden"></div>
+      <div id="fps" class="hidden"></div>
+      <div id="keys-help" class="hidden">WASD move &nbsp; SHIFT run &nbsp; CLICK / SPACE attack &nbsp; Q sword &nbsp; F skill &nbsp; E use &nbsp; 1 / 2 potions &nbsp; TAB system &nbsp; ESC menu</div>
     </div>
-    <div id="keys-help" class="hidden">WASD move &nbsp; SHIFT run &nbsp; SPACE / J attack &nbsp; E use &nbsp; ESC menu</div>
 
     <div id="floaters"></div>
 
+    <!-- Touch controls -->
     <div id="touch" class="hidden">
       <div id="stick-zone"></div>
       <div id="stick-base"><div id="stick-knob"></div></div>
-      <button id="btn-atk" class="tbtn">ATK</button>
-      <button id="btn-run" class="tbtn">RUN</button>
-      <button id="btn-use" class="tbtn">USE</button>
-      <button id="btn-menu" class="tbtn">MENU</button>
+      <button id="btn-atk" class="tbtn atk"><span>ATTACK</span><small id="atk-mode">FISTS</small></button>
+      <button id="btn-skill" class="tbtn skill"><span>PULSE</span><i id="skill-cd"></i></button>
+      <button id="btn-sword" class="tbtn sword"><span id="sword-label">DRAW</span></button>
+      <button id="btn-run" class="tbtn run"><span>RUN</span></button>
+      <button id="btn-use" class="tbtn use hidden"><span>USE</span></button>
+      <button id="btn-hp" class="tbtn pot hp"><span>HP</span><small id="hp-count">0</small></button>
+      <button id="btn-mp" class="tbtn pot mp"><span>MP</span><small id="mp-count">0</small></button>
     </div>
 
+    <!-- Windows (filled in by src/ui/*.js) -->
+    <div id="system" class="win hidden"></div>
+    <div id="pause" class="win hidden"></div>
+    <div id="settings" class="win hidden"></div>
+    <div id="credits" class="win hidden"></div>
+    <div id="toasts"></div>
+
+    <!-- Main menu -->
     <div id="menu" class="hidden">
-      <h1>DIVINE SPECTATOR</h1>
-      <p class="sub">[ The Gods are watching ]</p>
-      <button id="btn-continue" class="mbtn hidden">CONTINUE</button>
-      <button id="btn-new" class="mbtn">NEW GAME</button>
-      <p id="model-status"></p>
+      <div id="menu-vignette"></div>
+      <div id="menu-box">
+        <p class="eyebrow">[ SYSTEM ONLINE ]</p>
+        <h1>DIVINE<br />SPECTATOR</h1>
+        <p class="sub">The Gods are watching.</p>
+        <div id="menu-buttons">
+          <button id="btn-continue" class="mbtn hidden">CONTINUE</button>
+          <button id="btn-new" class="mbtn">NEW GAME</button>
+          <button id="btn-settings" class="mbtn">SETTINGS</button>
+          <button id="btn-credits" class="mbtn">CREDITS</button>
+        </div>
+        <p id="model-status"></p>
+      </div>
+      <button id="menu-fs" class="ibtn hidden" title="Fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+      </button>
+      <p id="menu-version">v0.4 alpha &nbsp;·&nbsp; single-player &nbsp;·&nbsp; offline</p>
     </div>
 
-    <div id="loading">Loading...</div>
+    <div id="rotate" class="hidden">
+      <div class="phone"></div>
+      <p>Rotate your device</p>
+      <small>Divine Spectator is played in landscape.</small>
+    </div>
+
+    <div id="loading">
+      <div class="spinner"></div>
+      <p>Loading...</p>
+    </div>
 
     <script type="module" src="/src/main.js"></script>
   </body>

@@ -1,37 +1,51 @@
-// Keyboard + touch input in one place. The game just asks:
-//   input.axis()          movement direction, x/y each from -1 to 1 (y: -1 is "up" on screen)
-//   input.sprint          true while the run key/button is held
-//   input.consumeAttack() true once per press
+// Keyboard + mouse + touch input in one place. The game just asks:
+//   input.axis()        movement direction, x/y each -1..1 (y: -1 is "up" on screen)
+//   input.sprint        true while the run key/button is held
+//   input.attackHeld    true while attack is held (the game repeats swings)
+//   input.consume(name) true once per press: 'attack' 'skill' 'sword' 'use' 'hp' 'mp' 'system' 'esc'
+const KEY_ACTIONS = {
+  Space: 'attack', KeyJ: 'attack', KeyF: 'skill', KeyQ: 'sword', KeyE: 'use',
+  Digit1: 'hp', Digit2: 'mp', Tab: 'system', KeyI: 'system', Escape: 'esc',
+};
+
 export class Input {
   constructor() {
     this.keys = new Set();
     this.touchMove = { x: 0, y: 0 };
     this.sprintTouch = false;
-    this._attack = false;
-    this._interact = false;
-    this._esc = false;
+    this.attackTouch = false;
+    this.mouseAttack = false;
+    this.queue = new Set();
     this.isTouch =
       (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
       navigator.maxTouchPoints > 0;
 
+    const typing = (e) => {
+      const t = e.target && e.target.tagName;
+      return t === 'INPUT' || t === 'TEXTAREA';
+    };
+
     window.addEventListener('keydown', (e) => {
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-      if (!e.repeat) {
-        if (e.code === 'Space' || e.code === 'KeyJ') this._attack = true;
-        if (e.code === 'KeyE') this._interact = true;
-        if (e.code === 'Escape') this._esc = true;
-      }
+      if (typing(e)) return; // typing a name: don't move the hero
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+      const act = KEY_ACTIONS[e.code];
+      if (act && !e.repeat) this.queue.add(act);
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
     window.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    this.initMouse();
     this.initTouch();
   }
 
   get sprint() {
     return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.sprintTouch;
+  }
+
+  get attackHeld() {
+    return this.keys.has('Space') || this.keys.has('KeyJ') || this.mouseAttack || this.attackTouch;
   }
 
   axis() {
@@ -45,21 +59,41 @@ export class Input {
     return { x, y };
   }
 
-  consumeAttack() { const v = this._attack; this._attack = false; return v; }
-  consumeInteract() { const v = this._interact; this._interact = false; return v; }
-  consumeEsc() { const v = this._esc; this._esc = false; return v; }
+  consume(name) {
+    const v = this.queue.has(name);
+    this.queue.delete(name);
+    return v;
+  }
+
+  // Lets on-screen buttons (S, menu...) feed the same queue
+  press(name) {
+    this.queue.add(name);
+  }
 
   reset() {
     this.keys.clear();
     this.touchMove = { x: 0, y: 0 };
-    this.sprintTouch = false;
-    this._attack = this._interact = this._esc = false;
+    this.sprintTouch = this.attackTouch = this.mouseAttack = false;
+    this.queue.clear();
+  }
+
+  initMouse() {
+    const canvas = document.getElementById('view');
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button === 0) {
+        this.mouseAttack = true;
+        this.queue.add('attack');
+      }
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'mouse') this.mouseAttack = false;
+    });
   }
 
   initTouch() {
     const $ = (id) => document.getElementById(id);
     const zone = $('stick-zone'), base = $('stick-base'), knob = $('stick-knob');
-    const MAX = 60;
+    const MAX = 58;
     let pid = null, bx = 0, by = 0;
 
     zone.addEventListener('pointerdown', (e) => {
@@ -90,7 +124,9 @@ export class Input {
     zone.addEventListener('pointerup', release);
     zone.addEventListener('pointercancel', release);
 
-    const press = (el, onDown, onUp) => {
+    const bind = (id, onDown, onUp) => {
+      const el = $(id);
+      if (!el) return;
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         el.classList.add('pressed');
@@ -104,9 +140,12 @@ export class Input {
       el.addEventListener('pointerleave', up);
       el.addEventListener('pointercancel', up);
     };
-    press($('btn-atk'), () => { this._attack = true; });
-    press($('btn-use'), () => { this._interact = true; });
-    press($('btn-run'), () => { this.sprintTouch = true; }, () => { this.sprintTouch = false; });
-    $('btn-menu').addEventListener('click', () => { this._esc = true; });
+    bind('btn-atk', () => { this.attackTouch = true; this.queue.add('attack'); }, () => { this.attackTouch = false; });
+    bind('btn-skill', () => this.queue.add('skill'));
+    bind('btn-sword', () => this.queue.add('sword'));
+    bind('btn-use', () => this.queue.add('use'));
+    bind('btn-hp', () => this.queue.add('hp'));
+    bind('btn-mp', () => this.queue.add('mp'));
+    bind('btn-run', () => { this.sprintTouch = true; }, () => { this.sprintTouch = false; });
   }
 }

@@ -1,39 +1,90 @@
 import * as THREE from 'three';
-import { WORLD, PLAYER_BASE, CAMERA, ATTACK_ANIM_MS } from '../core/config.js';
+import { CAMERA, PLAYER_BASE, CELL } from '../core/config.js';
 import { loadSave, newSave, writeSave } from '../core/saveManager.js';
 import { bus } from '../core/eventBus.js';
 import { lerpAngle } from '../core/util.js';
-import {
-  COMBAT, applyLevelStats, calcPlayerDamage, calcDamageTaken,
-} from '../systems/stats.js';
+import { settings, currentQuality, onSettingChange } from '../core/settings.js';
+import { audio } from '../core/audio.js';
+import { Character } from '../systems/character.js';
+import { Gods } from '../systems/gods.js';
+import { rollLoot, isRare } from '../systems/loot.js';
+import { ITEMS, RARITY } from '../data/items.js';
 import { ENEMIES } from '../data/enemies.js';
 import { createHeroActor } from '../art/actors.js';
-import { buildWorld, rng } from './world.js';
-import { pushOut, separate, clampToWorld } from './physics.js';
+import { glowTexture } from '../art/textures.js';
+import { buildDungeon } from './dungeon.js';
+import { PLAYER_SPAWN, SPAWNS, roomAt, isFloor } from './layout.js';
+import { pushOut, pushOutGrid, separate, lineClear } from './physics.js';
 import Enemy from './Enemy.js';
 
-// The game itself: the 3D scene, the Albion-style camera, movement and combat.
-// Coordinates: x = east, z = south (toward the camera), y = up. Units are metres.
+const ENEMY_ACTIVE_DIST = 30; // monsters farther than this are frozen and hidden (saves speed)
+
 export class Game {
   constructor(canvas, input, hud) {
+    this.canvas = canvas;
     this.input = input;
     this.hud = hud;
-    this.running = false;
+    this.mode = 'none'; // 'menu' (backdrop) | 'play' | 'none'
+    this.paused = false;
     this.onExit = null;
-    this.time = 0; // game time in ms
-    this.tmpV = new THREE.Vector3();
-    this.camTarget = new THREE.Vector3();
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 1, 0.5, 140);
+    this.scene = new THREE.Scene();
+
+    this.world = false;
+    this.timers = [];
+    this.effects = [];
+    this.pickups = [];
+    this.enemies = [];
+    this.unsubs = [];
+    this.time = 0; // ms of game time (only advances while playing and not paused)
+    this.clockSec = 0; // seconds, always advancing (animates the menu)
+    this.last = performance.now();
+    this.running = false;
+    this.fpsAcc = 0;
+    this.fpsFrames = 0;
+    this.shake = 0;
+    this.camPos = new THREE.Vector3();
+    this.camLook = new THREE.Vector3();
 
     window.addEventListener('resize', () => this.resize());
+    window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 200));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
+    window.addEventListener('pagehide', () => this.save());
+    onSettingChange(() => this.applySettings());
     this.resize();
-    bus.on('notify', (msg) => this.hud.notify(msg));
-    this.frame = this.frame.bind(this);
+  }
+
+  // ---------------------------------------------------------------- setup
+
+  ensureWorld() {
+    if (this.world) return;
+    this.dungeon = buildDungeon(this.scene);
+    this.glow = glowTexture();
+    this.world = true;
+    this.applySettings();
+  }
+
+  applySettings() {
+    const q = currentQuality();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pixelRatio));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    if (!this.world) return;
+    const d = this.dungeon;
+    d.setQuality(q);
+    d.setParticles(settings.particles);
+    const shadowsOn = settings.shadows && q.shadowMap > 0;
+    d.setShadows(shadowsOn);
+    if (shadowsOn && d.sun.shadow.mapSize.x !== q.shadowMap) {
+      d.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
+      if (d.sun.shadow.map) { d.sun.shadow.map.dispose(); d.sun.shadow.map = null; }
+    }
+    if (!settings.fps) this.hud.setFps(null);
   }
 
   resize() {
@@ -41,446 +92,759 @@ export class Game {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    // On tall (portrait) screens, pull the camera back so the view isn't too narrow
-    this.distScale = this.camera.aspect >= 1.5 ? 1 : Math.min(1.6, 1.5 / this.camera.aspect);
+    this.aspect = w / h;
   }
 
-  // ---------- Setup ----------
-
-  start(continueGame) {
-    this.stop();
-    const save = (continueGame && loadSave()) || newSave();
-    const p = save.player;
-    this.saveData = save;
-    this.time = 0;
-    this.timers = [];
-    this.effects = [];
-    this.enemies = [];
-    this.dying = [];
-
-    // Scene, atmosphere, lights
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x07060d);
-    this.scene.fog = new THREE.FogExp2(0x07060d, 0.016);
-    this.scene.add(new THREE.HemisphereLight(0x8fa0ff, 0x1a1030, 1.15));
-    this.sun = new THREE.DirectionalLight(0xfff0dd, 2.0);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
-    const sc = this.sun.shadow.camera;
-    sc.left = -16; sc.right = 16; sc.top = 16; sc.bottom = -16; sc.near = 1; sc.far = 60;
-    this.sun.shadow.bias = -0.0006;
-    this.scene.add(this.sun, this.sun.target);
-
-    this.world = buildWorld(this.scene);
-
-    // Player
-    this.player = { x: p.x, z: p.z, r: PLAYER_BASE.radius, kx: 0, kz: 0 };
-    this.hero = createHeroActor();
-    this.scene.add(this.hero.root);
-    this.yaw = 0;
-    this.face = new THREE.Vector2(0, 1); // x, z direction the hero faces
-
-    this.state = {
-      level: p.level, xp: p.xp, hp: p.hp, mp: p.mp, maxMp: PLAYER_BASE.maxMp,
-      stamina: p.stamina, maxStamina: PLAYER_BASE.maxStamina,
-      canInteract: false, dead: false,
-    };
-    applyLevelStats(this.state);
-    if (this.state.hp <= 0 || this.state.hp > this.state.maxHp) this.state.hp = this.state.maxHp;
-
-    this.sprintLockedOut = false;
-    this.lastSprintAt = 0;
-    this.nextAttackAt = 0;
-    this.attackEndAt = 0;
-    this.hitEndAt = 0;
-    this.invulnUntil = 0;
-    this.knockUntil = 0;
-    this.lastDamageAt = -99999;
-    this.shakeAmt = 0;
-    this.shrineUses = 0;
-    this.nextSaveAt = 5000;
-
-    // Enemies: spread around the arena, away from the spawn and from pillars
-    const random = rng(99);
-    let tries = 0;
-    while (this.enemies.length < 8 && tries++ < 400) {
-      const x = (random() * 2 - 1) * (WORLD.half - 4);
-      const z = (random() * 2 - 1) * (WORLD.half - 4);
-      if (Math.hypot(x, z) < 15) continue;
-      if (this.world.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < 2)) continue;
-      if (this.enemies.some((e) => Math.hypot(e.x - x, e.z - z) < 6)) continue;
-      this.enemies.push(new Enemy(this, x, z, ENEMIES.rift_crawler));
-    }
-
-    this.camTarget.set(p.x, 0.9, p.z);
-    this.input.reset();
-    this.hud.clearFloaters();
-
-    this.onHidden = () => { if (document.hidden) this.save(); };
-    document.addEventListener('visibilitychange', this.onHidden);
-
-    if (!continueGame) {
-      bus.emit(
-        'notify',
-        '[ SYSTEM ]\nThe System has chosen you.\nRift Crawlers lurk nearby. Time your attacks:\nthey glow red before they lunge.',
-      );
-    }
-
-    this.running = true;
-    this.last = performance.now();
-    this.raf = requestAnimationFrame(this.frame);
-  }
-
-  stop() {
-    if (!this.running) return;
-    this.running = false;
-    cancelAnimationFrame(this.raf);
-    this.save();
-    document.removeEventListener('visibilitychange', this.onHidden);
-    this.hud.clearFloaters();
-    this.scene = null;
-    this.renderer.clear();
-  }
-
-  save() {
-    if (!this.player || !this.state) return;
-    const s = this.state;
-    this.saveData.player = {
-      x: this.player.x, z: this.player.z,
-      level: s.level, xp: s.xp, hp: s.dead ? s.maxHp : s.hp, mp: s.mp, stamina: s.stamina,
-    };
-    writeSave(this.saveData);
-  }
-
-  // Run `fn` after `ms` of game time
   after(ms, fn) {
     this.timers.push({ at: this.time + ms, fn });
   }
 
-  // ---------- Helpers ----------
+  // ---------------------------------------------------------------- modes
 
-  toScreen(x, y, z) {
-    this.tmpV.set(x, y, z).project(this.camera);
-    return {
-      x: (this.tmpV.x * 0.5 + 0.5) * window.innerWidth,
-      y: (-this.tmpV.y * 0.5 + 0.5) * window.innerHeight,
-    };
+  // Main-menu mode: the hero idles in the dungeon while the camera drifts around.
+  showBackdrop() {
+    this.ensureWorld();
+    this.teardownPlay();
+    this.mode = 'menu';
+    this.menuHero = createHeroActor();
+    this.menuHero.root.position.set(PLAYER_SPAWN.x, 0, PLAYER_SPAWN.z);
+    this.menuHero.root.rotation.y = 0;
+    this.menuHero.setSwordDrawn(false);
+    this.scene.add(this.menuHero.root);
+    this.startLoop();
   }
 
-  floatAt(x, y, z, text, color, size) {
-    const p = this.toScreen(x, y, z);
-    this.hud.floatText(p.x, p.y, text, color, size);
+  start(continueGame) {
+    this.ensureWorld();
+    this.teardownPlay();
+    const save = (continueGame && loadSave()) || newSave();
+    this.saveData = save;
+    this.char = new Character(save.character);
+    this.gods = new Gods(save.godInterest);
+    this.gods.setContext({ name: this.char.name });
+    this.gods.resetTimers();
+
+    const sp = save.player || {};
+    const ok = Number.isFinite(sp.x) && Number.isFinite(sp.z) && isFloor(Math.floor(sp.x / CELL), Math.floor(sp.z / CELL));
+    this.p = { x: ok ? sp.x : PLAYER_SPAWN.x, z: ok ? sp.z : PLAYER_SPAWN.z, r: PLAYER_BASE.radius };
+    this.yaw = 0; // 0 = facing +z, toward the camera
+    this.kx = 0;
+    this.kz = 0;
+    this.dead = false;
+    this.sprintLocked = false;
+    this.lastSprintAt = -9999;
+    this.nextAttackAt = 0;
+    this.attackEndAt = 0;
+    this.attackState = 'slash';
+    this.actionLockUntil = 0;
+    this.hitUntil = 0;
+    this.invulnUntil = 0;
+    this.lastHurtAt = -99999;
+    this.skillReadyAt = 0;
+    this.shrineReadyAt = 0;
+    this.punchAlt = false;
+    this.streak = 0;
+    this.lastKillAt = -99999;
+    this.roomId = null;
+    this.nearCheck = 0;
+    this.potionCheck = 0;
+    this.saveTimer = 0;
+    this.time = 0;
+    this.timers = [];
+
+    this.hero = createHeroActor();
+    this.hero.root.position.set(this.p.x, 0, this.p.z);
+    this.scene.add(this.hero.root);
+    this.syncSword();
+
+    // enemies (the entrance hall is a safe room)
+    for (const s of SPAWNS) {
+      const def = ENEMIES[s.kind];
+      if (def) this.enemies.push(new Enemy(this, s.x, s.z, def));
+    }
+
+    this.unsubs.push(
+      bus.on('char-changed', () => this.gods.setContext({ name: this.char.name })),
+      bus.on('equipped', () => { this.syncSword(); audio.play('equip'); }),
+    );
+
+    this.mode = 'play';
+    this.camPos.set(this.p.x, 14, this.p.z + 11);
+    this.cameraFollow(1, true);
+    this.input.reset();
+    this.hud.update(this.char);
+    this.hud.setSword(this.char.drawn, !!this.char.equipment.weapon);
+    this.hud.setLocation('Entrance Hall');
+    this.gods.event('welcome');
+    if (!continueGame) {
+      this.hud.notify('[ SYSTEM ]\nThe System has chosen you, Hunter.\nPress S to open it. Press Q to draw your sword.');
+    }
+    audio.music(true);
+    this.startLoop();
   }
 
-  nearestEnemy(range) {
-    let best = null, bestD = range;
+  // Leave the play session (e.g. Back to Home). Saves unless told not to.
+  stop(save = true) {
+    if (this.mode === 'play' && save) this.save();
+    this.teardownPlay();
+    this.mode = 'none';
+  }
+
+  teardownPlay() {
+    this.unsubs.forEach((u) => u());
+    this.unsubs = [];
+    if (this.hero) { this.scene.remove(this.hero.root); this.hero = null; }
+    if (this.menuHero) { this.scene.remove(this.menuHero.root); this.menuHero = null; }
     for (const e of this.enemies) {
-      const d = Math.hypot(this.player.x - e.x, this.player.z - e.z);
-      if (d < bestD) { bestD = d; best = e; }
+      this.scene.remove(e.actor.root);
+      if (e.bar) e.bar.remove();
+    }
+    this.enemies = [];
+    for (const p of this.pickups) this.scene.remove(p.group);
+    this.pickups = [];
+    for (const f of this.effects) this.removeEffect(f);
+    this.effects = [];
+    this.timers = [];
+    this.char = null;
+    this.hud.clearFloaters();
+  }
+
+  setPaused(on) {
+    if (this.paused && !on) this.input.reset();
+    this.paused = on;
+    if (on) this.input.reset();
+  }
+
+  save() {
+    if (this.mode !== 'play' || !this.char || !this.saveData) return;
+    const d = this.saveData;
+    d.player = { x: this.p.x, z: this.p.z };
+    d.character = this.char.serialize();
+    d.godInterest = { ...this.gods.interest };
+    writeSave(d);
+  }
+
+  startLoop() {
+    if (this.running) return;
+    this.running = true;
+    this.last = performance.now();
+    const frame = (now) => {
+      requestAnimationFrame(frame);
+      const dt = Math.min(0.05, (now - this.last) / 1000);
+      this.last = now;
+      try {
+        this.tick(dt);
+      } catch (e) {
+        console.error(e);
+        if (!this.crashed) { this.crashed = true; setTimeout(() => { throw e; }); }
+      }
+    };
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  tick(dt) {
+    this.clockSec += dt;
+    if (this.mode === 'menu') this.updateMenu(dt);
+    else if (this.mode === 'play' && !this.paused) this.updatePlay(dt);
+    else if (this.mode === 'play') { /* paused: keep drawing the frozen scene */ }
+    else if (this.mode === 'none') return;
+    this.renderer.render(this.scene, this.camera);
+
+    if (settings.fps) {
+      this.fpsAcc += dt;
+      this.fpsFrames++;
+      if (this.fpsAcc >= 0.5) {
+        this.hud.setFps(`${Math.round(this.fpsFrames / this.fpsAcc)} FPS`);
+        this.fpsAcc = 0;
+        this.fpsFrames = 0;
+      }
+    }
+  }
+
+  updateMenu(dt) {
+    const t = this.clockSec;
+    const h = this.menuHero;
+    this.dungeon.update(t, dt, PLAYER_SPAWN.x, PLAYER_SPAWN.z);
+    if (h) { h.setState('idle'); h.update(dt); }
+    const az = Math.sin(t * 0.14) * 0.55;
+    const R = 6.2;
+    const cx = PLAYER_SPAWN.x, cz = PLAYER_SPAWN.z;
+    // look a bit to the left of the hero so he appears on the right of the screen (menu text is on the left)
+    const shift = this.aspect > 1.2 ? 1.9 : 0;
+    const look = new THREE.Vector3(cx - Math.cos(az) * shift, 1.15, cz + Math.sin(az) * shift);
+    this.camera.position.set(cx + Math.sin(az) * R, 2.3 + Math.sin(t * 0.2) * 0.2, cz + Math.cos(az) * R);
+    this.camera.lookAt(look);
+  }
+
+  cameraFollow(k, snap = false) {
+    // Albion-style: fixed angle, fixed distance, looking down at the hero from the south
+    const pitch = THREE.MathUtils.degToRad(CAMERA.pitchDeg);
+    const dist = CAMERA.distance * (this.aspect < 1.5 ? 1 + (1.5 - this.aspect) * 0.25 : 1);
+    const tx = this.p.x, tz = this.p.z;
+    const want = new THREE.Vector3(tx, Math.sin(pitch) * dist, tz + Math.cos(pitch) * dist);
+    const look = new THREE.Vector3(tx, 0.9, tz);
+    if (snap) { this.camPos.copy(want); this.camLook.copy(look); } else {
+      this.camPos.lerp(want, k);
+      this.camLook.lerp(look, k);
+    }
+    this.camera.position.copy(this.camPos);
+    if (this.shake > 0.001 && settings.shake) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake;
+    }
+    this.camera.lookAt(this.camLook);
+  }
+
+  updatePlay(dt) {
+    const c = this.char, st = c.stats, inp = this.input, p = this.p;
+    this.time += dt * 1000;
+    const t = this.time;
+
+    // timers
+    for (let i = this.timers.length - 1; i >= 0; i--) {
+      if (t >= this.timers[i].at) {
+        const fn = this.timers[i].fn;
+        this.timers.splice(i, 1);
+        fn();
+      }
+    }
+
+    inp.consume('system');
+    inp.consume('esc'); // handled by the UI layer
+
+    // ---- player input ----
+    const a = inp.axis();
+    let ix = a.x, iz = a.y;
+    const mag = Math.hypot(ix, iz);
+    if (mag > 1) { ix /= mag; iz /= mag; }
+    const moving = !this.dead && mag > 0.1;
+
+    const wantAtk = inp.consume('attack') || inp.attackHeld;
+    if (!this.dead) {
+      if (inp.consume('sword')) this.toggleSword();
+      if (wantAtk) this.tryAttack();
+      if (inp.consume('skill')) this.castSkill();
+      if (inp.consume('hp')) this.usePotion('hp');
+      if (inp.consume('mp')) this.usePotion('mp');
+      if (inp.consume('use') && this.canInteract()) this.interact();
+    } else {
+      ['sword', 'skill', 'hp', 'mp', 'use'].forEach((k) => inp.consume(k));
+    }
+
+    // ---- stamina / sprint ----
+    if (c.stamina <= 1) this.sprintLocked = true;
+    if (c.stamina >= PLAYER_BASE.sprintMinToStart) this.sprintLocked = false;
+    const attacking = t < this.attackEndAt;
+    const sprinting = moving && inp.sprint && !this.sprintLocked && !attacking;
+    if (sprinting) {
+      c.stamina = Math.max(0, c.stamina - PLAYER_BASE.sprintDrain * dt);
+      this.lastSprintAt = t;
+    } else if (t - this.lastSprintAt > PLAYER_BASE.staminaRegenDelay) {
+      c.stamina = Math.min(st.maxStamina, c.stamina + PLAYER_BASE.staminaRegen * dt);
+    }
+    // health / mana regen
+    if (!this.dead) {
+      if (t - this.lastHurtAt > 5000) c.hp = Math.min(st.maxHp, c.hp + st.hpRegen * dt);
+      c.mp = Math.min(st.maxMp, c.mp + st.mpRegen * 0.5 * dt);
+    }
+
+    // ---- movement ----
+    if (moving) {
+      let speed = (sprinting ? PLAYER_BASE.sprintSpeed : PLAYER_BASE.walkSpeed) * st.moveMult;
+      if (attacking) speed *= 0.5;
+      p.x += (ix / Math.max(mag, 1) * Math.min(mag, 1)) * speed * dt;
+      p.z += (iz / Math.max(mag, 1) * Math.min(mag, 1)) * speed * dt;
+      if (!attacking) this.yaw = lerpAngle(this.yaw, Math.atan2(ix, iz), 1 - Math.exp(-16 * dt));
+    }
+    // knock-back slide
+    if (this.kx || this.kz) {
+      p.x += this.kx * dt;
+      p.z += this.kz * dt;
+      const f = Math.exp(-9 * dt);
+      this.kx *= f; this.kz *= f;
+      if (Math.hypot(this.kx, this.kz) < 0.1) this.kx = this.kz = 0;
+    }
+    pushOut(p, this.dungeon.obstacles);
+    pushOutGrid(p, this.dungeon.grid);
+
+    // ---- enemies ----
+    for (const e of this.enemies) {
+      if (e.dead) { e.actor.update(dt); continue; } // let the death animation play
+      const near = Math.hypot(e.x - p.x, e.z - p.z) < ENEMY_ACTIVE_DIST;
+      if (near) {
+        e.update(t, dt, p, this.dead);
+        pushOut(e, this.dungeon.obstacles);
+        pushOutGrid(e, this.dungeon.grid);
+      }
+      e.syncVisual(dt, near);
+    }
+    for (let i = 0; i < this.enemies.length; i++) {
+      const A = this.enemies[i];
+      if (A.dead || !A.near) continue;
+      separate(A, p);
+      for (let j = i + 1; j < this.enemies.length; j++) {
+        const B = this.enemies[j];
+        if (!B.dead && B.near) separate(A, B);
+      }
+    }
+    pushOutGrid(p, this.dungeon.grid);
+    this.updateEnemyBars();
+
+    // ---- hero visual ----
+    const hero = this.hero;
+    hero.root.position.set(p.x, 0, p.z);
+    hero.root.rotation.y = this.yaw;
+    let state;
+    if (this.dead) state = 'death';
+    else if (t < this.attackEndAt) state = this.attackState;
+    else if (t < this.hitUntil) state = 'hit';
+    else if (moving) state = sprinting ? 'run' : 'walk';
+    else state = st.armed ? 'swordIdle' : 'idle';
+    hero.setState(state, { timeScale: sprinting ? 1.1 : 1 });
+    hero.update(dt);
+    // blink while briefly invulnerable
+    hero.root.visible = !(t < this.invulnUntil && !this.dead && Math.floor(t / 70) % 2 === 0 && t - this.lastHurtAt < 700);
+
+    // ---- world ----
+    this.updatePickups(dt, t);
+    this.updateEffects(t);
+    this.dungeon.update(this.clockSec, dt, p.x, p.z);
+    this.shake *= Math.exp(-9 * dt);
+    this.cameraFollow(1 - Math.exp(-10 * dt));
+
+    // ---- rooms, gods, hints ----
+    const room = roomAt(p.x, p.z);
+    if (room && room.id !== this.roomId) {
+      const first = this.roomId === null;
+      this.roomId = room.id;
+      if (!first) {
+        this.hud.setLocation(room.name);
+        this.gods.event('room', { room: room.name });
+      }
+    }
+    this.nearCheck -= dt;
+    if (this.nearCheck <= 0) {
+      this.nearCheck = 0.4;
+      const e = this.nearestEnemy(12, true);
+      if (e && e.state === 'idle') this.gods.event('enemy_near', { enemy: e.def.name });
+      if (!this.dead && c.hp / st.maxHp < 0.25) this.gods.event('low_hp');
+    }
+    const busy = this.enemies.some((e) => !e.dead && e.near && e.state !== 'idle' && e.state !== 'return');
+    this.gods.update(dt, busy);
+
+    this.potionCheck -= dt;
+    if (this.potionCheck <= 0) {
+      this.potionCheck = 0.25;
+      this.hud.setPotions(this.countEffect('hp'), this.countEffect('mp'));
+    }
+    const interact = !this.dead && this.canInteract();
+    this.hud.setUse(interact);
+    this.hud.setHint(interact ? (this.input.isTouch ? 'Tap USE: rest at the shrine' : 'Press E: rest at the shrine') : '');
+    this.hud.setSkill(Math.max(0, (this.skillReadyAt - t) / st.skillCooldown));
+    this.hud.setSword(c.drawn, !!c.equipment.weapon);
+    this.hud.update(c);
+
+    this.saveTimer += dt;
+    if (this.saveTimer > 6) { this.saveTimer = 0; this.save(); }
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  syncSword() {
+    if (!this.hero || !this.char) return;
+    const has = !!this.char.equipment.weapon;
+    if (this.hero.sword) this.hero.sword.group.visible = has;
+    this.hero.setSwordDrawn(has && this.char.drawn);
+  }
+
+  countEffect(effect) {
+    let n = 0;
+    for (const s of this.char.inventory) {
+      const it = s && ITEMS[s.id];
+      if (it && it.type === 'consumable' && it.use && it.use[effect]) n += s.qty;
+    }
+    return n;
+  }
+
+  nearestEnemy(range, needSight = false) {
+    let best = null, bd = range;
+    for (const e of this.enemies) {
+      if (e.dead || !e.near) continue;
+      const d = Math.hypot(e.x - this.p.x, e.z - this.p.z);
+      if (d < bd && (!needSight || lineClear(this.p.x, this.p.z, e.x, e.z, this.dungeon.grid))) { best = e; bd = d; }
     }
     return best;
   }
 
-  // ---------- Combat ----------
+  canInteract() {
+    const s = this.dungeon.shrine;
+    return Math.hypot(this.p.x - s.x, this.p.z - s.z) < s.r + 1.8;
+  }
 
-  tryAttack() {
-    const s = this.state, t = this.time, p = this.player;
-    if (s.dead || t < this.nextAttackAt) return;
-    if (s.stamina < COMBAT.attackStaminaCost) {
-      this.floatAt(p.x, 2.2, p.z, 'No stamina', '#4fd18b', 16);
-      this.nextAttackAt = t + 300;
+  worldToScreen(x, y, z) {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight, behind: v.z > 1 };
+  }
+
+  floatAt(x, y, z, text, color = '#fff', size = 22, important = false) {
+    if (!important && !settings.damageNumbers && /^[\d!]/.test(text)) return;
+    const s = this.worldToScreen(x, y, z);
+    if (!s.behind) this.hud.floatText(s.x, s.y, text, color, size);
+  }
+
+  updateEnemyBars() {
+    for (const e of this.enemies) {
+      if (!e.bar) continue;
+      const s = this.worldToScreen(e.x, e.def.height + 0.45, e.z);
+      e.bar.place(s.x, s.y);
+    }
+  }
+
+  // ---------------------------------------------------------------- combat
+
+  toggleSword() {
+    const c = this.char;
+    if (this.dead || !c) return;
+    if (!c.equipment.weapon) {
+      this.hud.toast('No weapon equipped. Open System (S) > Inventory.', '#ffd45a');
+      audio.play('error');
       return;
     }
-    s.stamina -= COMBAT.attackStaminaCost;
-    this.lastSprintAt = t; // attacking pauses stamina regen briefly
-    this.nextAttackAt = t + COMBAT.attackCooldown;
-    this.attackEndAt = t + ATTACK_ANIM_MS;
+    if (this.time < this.attackEndAt) return;
+    c.toggleDrawn();
+    this.syncSword();
+    audio.play(c.drawn ? 'draw' : 'sheathe');
+    this.actionLockUntil = this.time + 250;
+    this.hero.setTint(0x9fe8ff, 0.8);
+    this.after(140, () => this.hero && this.hero.setTint(null));
+    this.hud.toast(c.drawn ? 'Sword drawn' : 'Sword sheathed: fighting with fists', '#7fe9ff');
+    this.gods.event(c.drawn ? 'draw' : 'sheathe');
+  }
 
-    // Aim: snap to the nearest enemy if one is close, otherwise swing the way we face
-    const target = this.nearestEnemy(COMBAT.autoAimRange);
-    const aim = target
-      ? Math.atan2(target.z - p.z, target.x - p.x)
-      : Math.atan2(this.face.y, this.face.x);
-    this.face.set(Math.cos(aim), Math.sin(aim));
-    this.aimYaw = Math.atan2(Math.cos(aim), Math.sin(aim));
-    this.hero.setState('attack', { restart: true, duration: ATTACK_ANIM_MS / 1000 });
-    this.drawSlash(aim);
+  rollDamage(def, mult = 1, flat = null) {
+    const st = this.char.stats;
+    let d = (flat ?? st.damage) * mult * (0.9 + Math.random() * 0.2);
+    const crit = flat === null && Math.random() < st.crit;
+    if (crit) d *= 1.8;
+    d -= def.defense * 0.6;
+    return { amount: Math.max(1, Math.round(d)), crit };
+  }
 
-    // Hit everything inside the arc
-    let hitAny = false;
+  tryAttack() {
+    const c = this.char, st = c.stats, t = this.time, p = this.p;
+    if (t < this.nextAttackAt || t < this.actionLockUntil || t < this.hitUntil - 100) return;
+    const armed = st.armed;
+    const cost = armed ? 8 : 5;
+    if (c.stamina < cost) { this.nextAttackAt = t + 250; return; }
+    c.stamina -= cost;
+    this.lastSprintAt = t;
+    const ms = (armed ? 620 : 360) / st.atkSpeed;
+    this.nextAttackAt = t + ms * 0.92;
+    this.attackEndAt = t + ms;
+
+    // aim: toward the nearest monster (if auto-aim) or the way we're moving/facing
+    let aim = this.yaw;
+    const target = settings.autoAim ? this.nearestEnemy(armed ? 3.4 : 2.6) : null;
+    if (target) aim = Math.atan2(target.x - p.x, target.z - p.z);
+    else {
+      const a = this.input.axis();
+      if (Math.hypot(a.x, a.y) > 0.3) aim = Math.atan2(a.x, a.y);
+    }
+    this.yaw = aim;
+
+    if (armed) this.attackState = 'slash';
+    else { this.punchAlt = !this.punchAlt; this.attackState = this.punchAlt ? 'punch2' : 'punch'; }
+    this.hero.setState(this.attackState, { restart: true, duration: ms / 1000 });
+    audio.play(armed ? 'swing' : 'punch');
+    this.arcEffect(aim, armed);
+    this.after(ms * 0.42, () => this.resolveMelee(aim, armed));
+    if (!armed && this.nearestEnemy(9)) this.gods.event('fists');
+  }
+
+  resolveMelee(aim, armed) {
+    if (!this.char || this.dead) return;
+    const t = this.time, p = this.p;
+    const range = armed ? 2.6 : 1.8;
+    const arc = armed ? 1.15 : 0.95;
+    let hits = 0;
     for (const e of [...this.enemies]) {
+      if (e.dead || !e.near) continue;
       const dx = e.x - p.x, dz = e.z - p.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > COMBAT.attackRange + e.r) continue;
-      let diff = Math.atan2(dz, dx) - aim;
-      diff = Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)));
-      if (dist > 0.8 && diff > COMBAT.attackHalfArc) continue;
-
-      const { amount, crit } = calcPlayerDamage(s, e.def);
-      e.takeHit(amount, p.x, p.z, t);
-      this.floatAt(
-        e.x, e.def.height + 0.4, e.z,
-        crit ? `${amount}!` : `${amount}`, crit ? '#ffd76a' : '#ffffff', crit ? 30 : 22,
-      );
-      hitAny = true;
+      if (dist > range + e.r) continue;
+      let diff = Math.atan2(dx, dz) - aim;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      if (Math.abs(diff) > arc && dist > e.r + 0.5) continue;
+      const { amount, crit } = this.rollDamage(e.def);
+      e.takeHit(amount, p.x, p.z, t, armed ? 4.8 : 3.2);
+      hits++;
+      this.floatAt(e.x, e.def.height + 0.2, e.z, crit ? `${amount}!` : String(amount), crit ? '#ffd45a' : '#ffffff', crit ? 30 : 22);
+      if (crit) { audio.play('crit'); this.gods.event('crit'); } else audio.play(armed ? 'hit' : 'punch');
+      this.shake = Math.max(this.shake, crit ? 0.35 : 0.16);
     }
-    if (hitAny) this.shakeAmt = Math.max(this.shakeAmt, 0.05);
+    return hits;
   }
 
-  drawSlash(aim) {
-    const arc = COMBAT.attackHalfArc, R = COMBAT.attackRange;
-    // Ring segments lie flat on the ground; angle theta maps to world direction (cos, -sin)
-    const geo = new THREE.RingGeometry(R * 0.5, R * 0.9, 28, 1, -aim - arc, arc * 2);
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xbfe0ff, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending, depthWrite: false,
-    });
-    const m = new THREE.Mesh(geo, mat);
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(this.player.x, 0.9, this.player.z);
-    this.scene.add(m);
-    this.effects.push({ mesh: m, start: this.time, ms: 180 });
-  }
-
-  // Called by enemies when they land a hit
-  damagePlayer(raw, srcX, srcZ) {
-    const s = this.state, t = this.time, p = this.player;
-    if (s.dead || t < this.invulnUntil) return;
-
-    const dmg = calcDamageTaken(s, raw);
-    s.hp = Math.max(0, s.hp - dmg);
-    this.invulnUntil = t + COMBAT.invulnMs;
-    this.hitEndAt = t + 250;
-    this.lastDamageAt = t;
-
-    this.floatAt(p.x, 2.3, p.z, `-${dmg}`, '#ff5566', 26);
-    this.shakeAmt = 0.16;
-    this.hero.setState('hit', { restart: true });
-    this.hero.setTint(0xff4455, 0.9);
-    this.after(120, () => this.hero.setTint(null));
-
-    // Knockback away from the attacker
-    const a = Math.atan2(p.z - srcZ, p.x - srcX);
-    this.knockUntil = t + 140;
-    p.kx = Math.cos(a) * 6.5;
-    p.kz = Math.sin(a) * 6.5;
-
-    if (s.hp <= 0) this.defeat();
-  }
-
-  defeat() {
-    const s = this.state;
-    s.dead = true;
-    this.hero.setTint(null);
-    const loss = Math.floor(s.xp * COMBAT.defeatXpLossPct);
-    bus.emit(
-      'notify',
-      `[ SYSTEM ]\nYou have been defeated.\nPenalty: -${loss} EXP\nReturning to the start...`,
-    );
-    this.after(2200, () => {
-      s.xp -= loss;
-      s.hp = s.maxHp;
-      s.stamina = s.maxStamina;
-      s.dead = false;
-      this.player.x = 0;
-      this.player.z = 0;
-      this.invulnUntil = this.time + 1500; // brief safety after respawn
-      this.lastDamageAt = this.time;
-      this.save();
+  castSkill() {
+    const c = this.char, st = c.stats, t = this.time;
+    if (t < this.skillReadyAt || t < this.actionLockUntil) return;
+    if (c.mp < st.skillCost) {
+      this.hud.toast('Not enough MP', '#6ea8ff');
+      audio.play('error');
+      return;
+    }
+    c.mp -= st.skillCost;
+    this.skillReadyAt = t + st.skillCooldown;
+    this.attackState = 'cast';
+    this.attackEndAt = t + 520;
+    this.nextAttackAt = t + 520;
+    this.hero.setState('cast', { restart: true, duration: 0.5 });
+    audio.play('spell');
+    this.ringEffect(this.p.x, this.p.z, 4.4, 0x6fd8ff, 520);
+    this.gods.event('skill');
+    this.after(220, () => {
+      if (!this.char || this.dead) return;
+      for (const e of [...this.enemies]) {
+        if (e.dead || !e.near) continue;
+        if (Math.hypot(e.x - this.p.x, e.z - this.p.z) > 4.4 + e.r) continue;
+        const { amount } = this.rollDamage(e.def, 1, st.skillDamage);
+        e.takeHit(amount, this.p.x, this.p.z, this.time, 7);
+        this.floatAt(e.x, e.def.height + 0.2, e.z, String(amount), '#7fe9ff', 26);
+      }
+      this.shake = Math.max(this.shake, 0.3);
     });
   }
 
-  onEnemyKilled(enemy) {
-    const s = this.state;
-    s.xp += enemy.def.xp;
-    this.floatAt(enemy.x, enemy.def.height + 0.9, enemy.z, `+${enemy.def.xp} EXP`, '#e0b84a', 18);
-    this.enemies = this.enemies.filter((e) => e !== enemy);
-    this.dying.push(enemy);
-    this.after(1600, () => {
-      this.scene.remove(enemy.actor.root);
-      this.dying = this.dying.filter((e) => e !== enemy);
-    });
+  usePotion(effect) {
+    const c = this.char;
+    const it = c.useFirst(effect);
+    if (!it) {
+      this.hud.toast(this.countEffect(effect) ? (effect === 'hp' ? 'HP is full' : 'MP is full') : `No ${effect === 'hp' ? 'health' : 'mana'} potions`, '#ffd45a');
+      return;
+    }
+    audio.play('potion');
+    this.floatAt(this.p.x, 2.2, this.p.z, effect === 'hp' ? '+HP' : '+MP', effect === 'hp' ? '#6dff9a' : '#6ea8ff', 24, true);
+    this.gods.event('potion');
+  }
 
-    let leveled = false;
-    while (s.xp >= s.xpToNext) {
-      s.xp -= s.xpToNext;
-      s.level += 1;
-      applyLevelStats(s);
-      s.hp = s.maxHp; // full heal on level-up
-      leveled = true;
+  interact() {
+    const t = this.time;
+    if (t < this.shrineReadyAt) {
+      this.hud.toast(`The shrine is recharging (${Math.ceil((this.shrineReadyAt - t) / 1000)}s)`, '#ffd45a');
+      return;
     }
-    if (leveled) {
-      bus.emit(
-        'notify',
-        `[ SYSTEM ]\nLEVEL UP!  Lv ${s.level}\nHP ${s.maxHp}   STR ${s.strength}   VIT ${s.vitality}`,
-      );
-      this.floatAt(this.player.x, 2.6, this.player.z, 'LEVEL UP!', '#7fd0ff', 30);
-    }
+    const c = this.char;
+    c.hp = c.stats.maxHp; c.mp = c.stats.maxMp; c.stamina = c.stats.maxStamina;
+    this.shrineReadyAt = t + 60000;
+    audio.play('potion');
+    this.hud.notify('[ SYSTEM ]\nThe shrine restores you.\nHP / MP / Stamina refilled.');
+    this.gods.event('shrine');
     this.save();
   }
 
-  interactShrine() {
-    this.shrineUses++;
-    const lines = [
-      '[ SYSTEM ]\nA faint presence stirs in the shrine.\nSomething is watching you.',
-      '[ SYSTEM ]\nThe shrine is silent now.\nBut the feeling of being watched remains.',
-    ];
-    bus.emit('notify', lines[Math.min(this.shrineUses - 1, lines.length - 1)]);
+  // Called by monsters
+  damagePlayer(raw, srcX, srcZ) {
+    const c = this.char, st = c.stats, t = this.time;
+    if (this.dead || t < this.invulnUntil) return;
+    if (Math.random() < st.evade) {
+      this.floatAt(this.p.x, 2.2, this.p.z, 'DODGE', '#7fe9ff', 24, true);
+      audio.play('dodge');
+      this.invulnUntil = t + 350;
+      this.gods.event('dodge');
+      return;
+    }
+    const dmg = Math.max(1, Math.round(raw * (1 - st.reduction)));
+    c.hp = Math.max(0, c.hp - dmg);
+    this.lastHurtAt = t;
+    this.hitUntil = t + 260;
+    this.invulnUntil = t + 600;
+    const a = Math.atan2(this.p.z - srcZ, this.p.x - srcX);
+    this.kx = Math.cos(a) * 5;
+    this.kz = Math.sin(a) * 5;
+    this.shake = Math.max(this.shake, 0.45);
+    this.floatAt(this.p.x, 2.1, this.p.z, `-${dmg}`, '#ff5566', 26, true);
+    audio.play('hurt');
+    if (c.hp <= 0) { this.defeat(); return; }
+    this.gods.event('hurt');
+    if (c.hp / st.maxHp < 0.25) this.gods.event('low_hp');
   }
 
-  // ---------- Main loop ----------
-
-  frame(now) {
-    if (!this.running) return;
-    this.raf = requestAnimationFrame(this.frame);
-    const dt = Math.min(0.05, (now - this.last) / 1000);
-    this.last = now;
-    this.time += dt * 1000;
-    this.update(dt);
-    if (this.running) this.renderer.render(this.scene, this.camera);
-  }
-
-  update(dt) {
-    const s = this.state, t = this.time, p = this.player, inp = this.input;
-
-    // Autosave every 5 seconds
-    if (t >= this.nextSaveAt) {
+  defeat() {
+    const c = this.char;
+    this.dead = true;
+    c.deaths += 1;
+    audio.play('death');
+    this.gods.event('defeat');
+    this.hud.notify('[ SYSTEM ]\nYou have fallen.\nRevival in progress...');
+    this.after(2800, () => {
+      if (!this.char) return;
+      c.loseXp(Math.floor(c.xp * 0.1));
+      c.hp = c.stats.maxHp;
+      c.mp = Math.max(c.mp, c.stats.maxMp * 0.5);
+      this.p.x = PLAYER_SPAWN.x;
+      this.p.z = PLAYER_SPAWN.z;
+      this.dead = false;
+      this.kx = this.kz = 0;
+      this.invulnUntil = this.time + 1500;
+      this.lastHurtAt = this.time;
+      this.hero.setState('idle', { restart: true });
+      this.hud.notify('[ SYSTEM ]\nRevived at the entrance.\nYou lost 10% of your EXP.');
       this.save();
-      this.nextSaveAt = t + 5000;
+    });
+  }
+
+  // ---------------------------------------------------------------- monsters
+
+  onEnemyAggro(e) {
+    this.gods.event('aggro', { enemy: e.def.name });
+  }
+
+  onEnemyWindup(e) {
+    this.gods.event('windup', { enemy: e.def.name });
+  }
+
+  onEnemyKilled(e) {
+    const c = this.char, def = e.def;
+    audio.play('kill');
+    this.floatAt(e.x, def.height + 0.6, e.z, `+${def.xp} EXP`, '#9fd0ff', 20, true);
+    const levels = c.addXp(def.xp);
+    const titles = c.recordKill(def.id);
+
+    const t = this.time;
+    this.streak = t - this.lastKillAt < 8000 ? this.streak + 1 : 1;
+    this.lastKillAt = t;
+    this.gods.event('kill', { enemy: def.name });
+    if (this.streak >= 3) this.gods.event('kill_streak', { streak: this.streak });
+
+    for (const d of rollLoot(def)) {
+      this.spawnPickup(d.id, d.qty, e.x + (Math.random() - 0.5) * 0.8, e.z + (Math.random() - 0.5) * 0.8);
     }
-
-    // Timers and effects
-    for (const tm of [...this.timers]) {
-      if (t >= tm.at) {
-        this.timers.splice(this.timers.indexOf(tm), 1);
-        tm.fn();
-      }
+    if (levels) {
+      audio.play('levelup');
+      this.hud.notify(`[ SYSTEM ]\nLEVEL UP!  Lv ${c.level}  (Rank ${c.stats.rank})\n+${levels * 5} stat points. Press S to spend them.`);
+      this.floatAt(this.p.x, 2.4, this.p.z, 'LEVEL UP!', '#ffd45a', 32, true);
+      this.ringEffect(this.p.x, this.p.z, 3, 0xffd45a, 800);
+      this.gods.event('level_up', { level: c.level });
     }
-    for (const fx of [...this.effects]) {
-      const k = (t - fx.start) / fx.ms;
-      if (k >= 1) {
-        this.scene.remove(fx.mesh);
-        fx.mesh.geometry.dispose();
-        fx.mesh.material.dispose();
-        this.effects.splice(this.effects.indexOf(fx), 1);
-      } else {
-        fx.mesh.material.opacity = 0.9 * (1 - k);
-      }
+    for (const ti of titles) {
+      this.hud.toast(`Title earned: ${ti.name}`, '#ffd45a');
+      this.gods.event('title', { title: ti.name });
     }
+    this.after(2200, () => this.scene.remove(e.actor.root));
+    this.after(2300, () => { this.enemies = this.enemies.filter((x) => x !== e); });
+    this.save();
+  }
 
-    // --- Input ---
-    let ix = 0, iz = 0;
-    if (!s.dead) {
-      const a = inp.axis();
-      ix = a.x;
-      iz = a.y;
-    }
-    let len = Math.hypot(ix, iz);
-    if (len > 1) { ix /= len; iz /= len; len = 1; }
-    const moving = len > 0.1;
+  // ---------------------------------------------------------------- pickups
 
-    // --- Sprint & stamina ---
-    const wantsSprint = inp.sprint && moving;
-    if (s.stamina <= 0) this.sprintLockedOut = true;
-    if (s.stamina >= PLAYER_BASE.sprintMinToStart) this.sprintLockedOut = false;
-    const sprinting = wantsSprint && !this.sprintLockedOut;
-    if (sprinting) {
-      s.stamina = Math.max(0, s.stamina - PLAYER_BASE.sprintDrain * dt);
-      this.lastSprintAt = t;
-    } else if (t - this.lastSprintAt > PLAYER_BASE.staminaRegenDelay) {
-      s.stamina = Math.min(s.maxStamina, s.stamina + PLAYER_BASE.staminaRegen * dt);
-    }
-
-    // --- Movement (knockback overrides input briefly) ---
-    if (t < this.knockUntil) {
-      p.x += p.kx * dt;
-      p.z += p.kz * dt;
-      const f = Math.exp(-9 * dt);
-      p.kx *= f;
-      p.kz *= f;
-    } else if (!s.dead) {
-      const speed = sprinting ? PLAYER_BASE.sprintSpeed : PLAYER_BASE.walkSpeed;
-      p.x += ix * speed * dt;
-      p.z += iz * speed * dt;
-    }
-    if (moving) this.face.set(ix, iz).normalize();
-
-    // --- Attack ---
-    if (inp.consumeAttack()) this.tryAttack();
-
-    // --- Out-of-combat HP regeneration ---
-    if (!s.dead && s.hp < s.maxHp && t - this.lastDamageAt > COMBAT.regenDelayMs) {
-      s.hp = Math.min(s.maxHp, s.hp + COMBAT.regenPerSec * dt);
-    }
-
-    // --- Enemies ---
-    for (const e of this.enemies) e.update(t, dt, p, s.dead);
-
-    // --- Collisions ---
-    const solids = this.world.obstacles;
-    pushOut(p, solids);
-    pushOut(p, this.enemies);
-    for (let i = 0; i < this.enemies.length; i++) {
-      const a = this.enemies[i];
-      pushOut(a, solids);
-      for (let j = i + 1; j < this.enemies.length; j++) separate(a, this.enemies[j]);
-      clampToWorld(a, WORLD.half);
-    }
-    clampToWorld(p, WORLD.half);
-
-    // --- Hero visuals ---
-    const targetYaw = t < this.attackEndAt && this.aimYaw !== undefined
-      ? this.aimYaw
-      : Math.atan2(this.face.x, this.face.y);
-    this.yaw = lerpAngle(this.yaw, targetYaw, 1 - Math.exp(-18 * dt));
-    let st = 'idle';
-    if (s.dead) st = 'death';
-    else if (t < this.attackEndAt) st = 'attack';
-    else if (t < this.hitEndAt) st = 'hit';
-    else if (moving) st = sprinting ? 'run' : 'walk';
-    this.hero.setState(st, { timeScale: st === 'run' ? 1.2 : 1 });
-    this.hero.update(dt);
-    this.hero.root.position.set(p.x, 0, p.z);
-    this.hero.root.rotation.y = this.yaw;
-    // blink while invulnerable after a hit
-    this.hero.root.visible = !(!s.dead && t < this.invulnUntil && Math.floor(t / 90) % 2 === 0);
-
-    for (const e of this.enemies) e.syncVisual(dt);
-    for (const e of this.dying) e.actor.update(dt);
-
-    // --- Shrine ---
-    const sh = this.world.shrine;
-    s.canInteract = Math.hypot(p.x - sh.x, p.z - sh.z) < 2.6 && !s.dead;
-    if (inp.consumeInteract() && s.canInteract) this.interactShrine();
-    this.world.update(t / 1000);
-
-    // --- Camera: fixed Albion-style angle, smoothly following the hero ---
-    this.camTarget.x += (p.x - this.camTarget.x) * (1 - Math.exp(-8 * dt));
-    this.camTarget.z += (p.z - this.camTarget.z) * (1 - Math.exp(-8 * dt));
-    const pitch = THREE.MathUtils.degToRad(CAMERA.pitchDeg);
-    const dist = CAMERA.distance * this.distScale;
-    this.shakeAmt *= Math.exp(-10 * dt);
-    const sx = (Math.random() - 0.5) * this.shakeAmt;
-    const sz = (Math.random() - 0.5) * this.shakeAmt;
-    this.camera.position.set(
-      this.camTarget.x + sx,
-      this.camTarget.y + Math.sin(pitch) * dist,
-      this.camTarget.z + Math.cos(pitch) * dist + sz,
+  spawnPickup(id, qty, x, z) {
+    const it = ITEMS[id];
+    const col = new THREE.Color((RARITY[it.rarity] || RARITY.common).color);
+    const group = new THREE.Group();
+    const gem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.22),
+      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.4 }),
     );
-    this.camera.lookAt(this.camTarget.x, this.camTarget.y, this.camTarget.z);
-    this.sun.position.set(this.camTarget.x + 9, 16, this.camTarget.z + 7);
-    this.sun.target.position.set(this.camTarget.x, 0, this.camTarget.z);
+    gem.position.y = 0.6;
+    const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: this.glow, color: col, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    spr.scale.set(1.5, 1.5, 1);
+    spr.position.y = 0.6;
+    group.add(gem, spr);
+    group.position.set(x, 0, z);
+    this.scene.add(group);
+    this.pickups.push({ id, qty, x, z, group, gem, born: this.time, phase: Math.random() * 6 });
+  }
 
-    // --- HUD ---
-    this.hud.update(s);
-    this.hud.setHint(s.canInteract ? (inp.isTouch ? 'Tap USE' : 'Press E') : '');
-    for (const e of this.enemies) {
-      if (!e.bar) continue;
-      const sp = this.toScreen(e.x, e.def.height + 0.35, e.z);
-      e.bar.place(sp.x, sp.y);
+  updatePickups(dt, t) {
+    const c = this.char;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pk = this.pickups[i];
+      pk.gem.rotation.y += dt * 2.2;
+      pk.gem.position.y = 0.6 + Math.sin(t / 300 + pk.phase) * 0.1;
+      if (t - pk.born > 180000) { this.scene.remove(pk.group); this.pickups.splice(i, 1); continue; }
+      if (this.dead || Math.hypot(pk.x - this.p.x, pk.z - this.p.z) > 1.3) continue;
+      if (!c.canAdd(pk.id)) {
+        if (!pk.warned) { pk.warned = true; this.hud.toast('Your bag is full!', '#ff7a7a'); }
+        continue;
+      }
+      const left = c.add(pk.id, pk.qty);
+      const got = pk.qty - left;
+      if (got <= 0) continue;
+      const it = ITEMS[pk.id];
+      const colr = (RARITY[it.rarity] || RARITY.common).color;
+      this.floatAt(this.p.x, 2.3, this.p.z, `+${got} ${it.name}`, colr, 20, true);
+      audio.play('pickup');
+      if (isRare(pk.id)) {
+        this.hud.notify(`[ SYSTEM ]\nRare item obtained!\n${it.name}`);
+        this.gods.event('rare_loot', { item: it.name });
+      } else {
+        this.gods.event('loot', { item: it.name });
+      }
+      if (left > 0) pk.qty = left;
+      else { this.scene.remove(pk.group); this.pickups.splice(i, 1); }
     }
+  }
 
-    // --- Back to menu ---
-    if (inp.consumeEsc() && this.onExit) this.onExit();
+  // ---------------------------------------------------------------- effects
+
+  addEffect(mesh, ms, grow = 0) {
+    this.scene.add(mesh);
+    const mat = mesh.material;
+    this.effects.push({ mesh, mat, start: this.time, ms, grow, base: mat.opacity });
+  }
+
+  arcEffect(aim, armed) {
+    const len = Math.PI * (armed ? 0.95 : 0.6);
+    const geo = new THREE.RingGeometry(armed ? 0.9 : 0.5, armed ? 2.3 : 1.5, 20, 1, -len / 2, len);
+    const mat = new THREE.MeshBasicMaterial({
+      color: armed ? 0xbfeaff : 0xffc27a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.rotation.x = -Math.PI / 2;
+    // after rotating the ring flat, its local +x is world +x; turn it to face `aim` (0 = +z)
+    const holder = new THREE.Group();
+    holder.position.set(this.p.x, 1.0, this.p.z);
+    holder.rotation.y = aim - Math.PI / 2; // arc is centred on local +x
+    holder.add(m);
+    holder.material = mat;
+    this.addEffect(holder, armed ? 200 : 140, 0.15);
+  }
+
+  ringEffect(x, z, radius, color, ms) {
+    const mat = new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.75, 1, 48), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, 0.12, z);
+    m.userData.radius = radius;
+    this.addEffect(m, ms, -1);
+  }
+
+  removeEffect(f) {
+    this.scene.remove(f.mesh);
+    f.mesh.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    f.mat.dispose();
+  }
+
+  updateEffects(t) {
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const f = this.effects[i];
+      const k = (t - f.start) / f.ms;
+      const mat = f.mat;
+      if (k >= 1) {
+        this.removeEffect(f);
+        this.effects.splice(i, 1);
+        continue;
+      }
+      mat.opacity = f.base * (1 - k);
+      if (f.grow === -1) f.mesh.scale.setScalar(0.3 + k * (f.mesh.userData.radius - 0.3)); // expanding ring
+      else if (f.grow) f.mesh.scale.setScalar(1 + k * f.grow);
+    }
   }
 }

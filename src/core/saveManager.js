@@ -1,46 +1,58 @@
-import { PLAYER_BASE } from './config.js';
+import { SAVE_VERSION } from './config.js';
+import { Character } from '../systems/character.js';
 
 // Save system with versioning and a backup copy.
 // Storage: localStorage for now (small data, works offline, works in Capacitor).
-// Because everything goes through this file, we can swap to IndexedDB later
-// without touching the rest of the game.
+// Everything goes through this file, so we can swap to IndexedDB later.
+//
+// v3 layout: { version, savedAt, player:{x,z}, character:{...}, godInterest:{...}, flags }
 
 const KEY = 'divine_spectator_save';
 const BACKUP_KEY = KEY + '_backup';
-export const SAVE_VERSION = 2;
+export { SAVE_VERSION };
 
 export function newSave() {
+  const c = Character.fresh();
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
-    player: {
-      x: 0,
-      z: 0,
-      level: PLAYER_BASE.level,
-      xp: PLAYER_BASE.xp,
-      hp: PLAYER_BASE.maxHp,
-      mp: PLAYER_BASE.maxMp,
-      stamina: PLAYER_BASE.maxStamina,
-    },
-    flags: {}, // story/quest flags will live here later
+    player: { x: null, z: null }, // null = spawn at the dungeon entrance
+    character: c.serialize(),
+    godInterest: {},
+    flags: {},
   };
 }
 
 // Upgrades old save formats to the current one, so old saves never break.
-function migrate(data) {
+export function migrate(data) {
   if (!data || typeof data !== 'object') return null;
   if (data.version === 1 && data.player) {
-    // v1 used 2D pixel positions. The 3D world uses metres, so restart at the centre.
     data.player.x = 0;
     data.player.z = 0;
     data.version = 2;
+  }
+  if (data.version === 2 && data.player) {
+    // v2 had only level/xp/hp. Convert to the new character sheet.
+    const p = data.player;
+    const level = Math.max(1, Math.floor(p.level) || 1);
+    const fresh = Character.fresh().serialize();
+    fresh.level = level;
+    fresh.xp = Number.isFinite(p.xp) ? p.xp : 0;
+    fresh.points = (level - 1) * 5;
+    data = {
+      version: 3,
+      savedAt: data.savedAt || Date.now(),
+      player: { x: null, z: null }, // the old arena is gone: start at the entrance
+      character: fresh,
+      godInterest: {},
+      flags: data.flags || {},
+    };
   }
   return data.version === SAVE_VERSION ? data : null;
 }
 
 function isValid(d) {
-  const p = d && d.player;
-  return !!p && [p.x, p.z, p.level, p.xp, p.hp, p.mp, p.stamina].every(Number.isFinite);
+  return !!d && !!d.player && !!d.character && typeof d.character === 'object';
 }
 
 function readKey(key) {
@@ -54,7 +66,6 @@ function readKey(key) {
   }
 }
 
-// Returns the save, falling back to the backup if the main one is damaged.
 export function loadSave() {
   return readKey(KEY) || readKey(BACKUP_KEY);
 }
@@ -66,8 +77,9 @@ export function hasSave() {
 export function writeSave(data) {
   try {
     const current = localStorage.getItem(KEY);
-    if (current) localStorage.setItem(BACKUP_KEY, current); // keep the previous good save
+    if (current) localStorage.setItem(BACKUP_KEY, current);
     data.savedAt = Date.now();
+    data.version = SAVE_VERSION;
     localStorage.setItem(KEY, JSON.stringify(data));
     return true;
   } catch (e) {

@@ -22,6 +22,8 @@ function pivot(x, y, z) {
   return g;
 }
 
+const ALIAS = { slash: 'attack', punch: 'attack', punch2: 'attack', cast: 'attack', swordIdle: 'idle' };
+
 class Base {
   constructor() {
     this.root = new THREE.Group();
@@ -47,6 +49,7 @@ class Base {
   }
 
   setState(state, opts = {}) {
+    state = ALIAS[state] || state; // new animation names map onto the stand-in's poses
     if (state !== this.state || opts.restart) {
       this.state = state;
       this.stateTime = 0;
@@ -65,6 +68,8 @@ class Base {
       }
     }
   }
+
+  setSwordDrawn() {}
 
   update(dt) {
     this.time += dt;

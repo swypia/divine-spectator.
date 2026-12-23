@@ -1,0 +1,193 @@
+// The Gods who watch the player. All five are original characters.
+// Each has a speaking style; their lines for each event live in LINES below.
+// Tokens: {enemy} {name} {item} {level} {room}
+
+export const GODS = {
+  kharos: { id: 'kharos', name: 'Kharos', title: 'God of War', color: '#ff5a5a', likes: 'violence, bravery, big hits' },
+  seraphel: { id: 'seraphel', name: 'Seraphel', title: 'Goddess of Wisdom', color: '#4fe0d0', likes: 'clever fighting, preparation' },
+  nyxo: { id: 'nyxo', name: 'Nyxo', title: 'God of Chaos', color: '#c07bff', likes: 'chaos, near-death moments, risk' },
+  aurelia: { id: 'aurelia', name: 'Aurelia', title: 'Goddess of Fortune', color: '#ffd45a', likes: 'treasure, rare drops, luck' },
+  morvane: { id: 'morvane', name: 'Morvane', title: 'God of Death', color: '#aab0c0', likes: 'kills, endings, quiet menace' },
+};
+
+// Per event: cooldown in ms (per event), chance (0-1) that a God bothers to speak,
+// and line pools per God. A God only speaks if they have lines for the event.
+export const EVENTS = {
+  welcome: { cooldown: 0, chance: 1, force: true },
+  room: { cooldown: 15000, chance: 0.7 },
+  enemy_near: { cooldown: 9000, chance: 0.9 },
+  aggro: { cooldown: 7000, chance: 0.7 },
+  windup: { cooldown: 12000, chance: 0.35 },
+  kill: { cooldown: 2500, chance: 0.75 },
+  kill_streak: { cooldown: 6000, chance: 1 },
+  crit: { cooldown: 9000, chance: 0.55 },
+  hurt: { cooldown: 8000, chance: 0.5 },
+  low_hp: { cooldown: 16000, chance: 1, force: true },
+  defeat: { cooldown: 0, chance: 1, force: true },
+  level_up: { cooldown: 0, chance: 1, force: true },
+  draw: { cooldown: 5000, chance: 0.8 },
+  sheathe: { cooldown: 7000, chance: 0.6 },
+  fists: { cooldown: 14000, chance: 0.9 },
+  loot: { cooldown: 5000, chance: 0.5 },
+  rare_loot: { cooldown: 0, chance: 1, force: true },
+  skill: { cooldown: 10000, chance: 0.6 },
+  potion: { cooldown: 10000, chance: 0.5 },
+  dodge: { cooldown: 9000, chance: 0.6 },
+  shrine: { cooldown: 6000, chance: 1 },
+  title: { cooldown: 0, chance: 1, force: true },
+  idle: { cooldown: 30000, chance: 1 },
+  ambient: { cooldown: 25000, chance: 1 },
+};
+
+export const LINES = {
+  welcome: {
+    seraphel: ['A new Hunter enters the dungeon. I do hope you are prepared, {name}.'],
+    kharos: ['HAHA! Fresh meat! Show us a good fight, {name}!'],
+    nyxo: ['Ooh, a new toy for the gallery. Try not to die too fast~'],
+    aurelia: ['Place your bets, everyone! My coin is on {name}!'],
+    morvane: ['...Another soul steps into the dark.'],
+  },
+  room: {
+    kharos: ['Smells like a fight in here.', 'Ahh, a nice big room. Plenty of space to swing!'],
+    seraphel: ['Careful. Large rooms hold large groups.', 'Check the corners before you commit.'],
+    nyxo: ['New room, new problems! I love it.', 'What could possibly be hiding in here? Everything?'],
+    aurelia: ['Look for chests! ...There are no chests. Yet.', 'I feel lucky about this room.'],
+    morvane: ['The air is colder here.', 'Many have fallen in this place.'],
+  },
+  enemy_near: {
+    kharos: ['YAAA, kill that shit!', 'Monster! Go on, hit it!', 'Smell that? Blood. Go get it!', 'Don\'t just stand there, cut it down!'],
+    seraphel: ['A {enemy} ahead. Watch its movements before you strike.', 'Do not rush it. Learn the pattern.'],
+    nyxo: ['Ooh, it\'s looking at you~', 'Run at it! Or away! Either is funny!', 'Is it hungry? It looks hungry.'],
+    aurelia: ['That {enemy} might carry something nice. Kill it!', 'Free loot is walking right at you.'],
+    morvane: ['It does not know it is already dead.', 'A {enemy}. Another ending.'],
+  },
+  aggro: {
+    kharos: ['It saw you! FIGHT!', 'Here it comes! Meet it head on!'],
+    seraphel: ['It has noticed you. Mind your spacing.', 'Wait for its tell, then strike.'],
+    nyxo: ['Chase scene! Chase scene!', 'Haha, it is SO angry at you.'],
+    aurelia: ['Quick, get in a good position!'],
+    morvane: ['It comes for you.'],
+  },
+  windup: {
+    seraphel: ['It glows red. That is a warning: step away!', 'The telegraph! Dodge it, then strike.'],
+    kharos: ['Take the hit or dodge it, just do SOMETHING!'],
+    nyxo: ['Ohh, it\'s charging up. This will be good.'],
+  },
+  kill: {
+    kharos: ['HELL YEAH! Another one down!', 'That\'s what I\'m talking about!', 'Crushed it. Literally.', 'Beautiful. Do it again.'],
+    seraphel: ['Efficient. Well done.', 'A clean kill. You are learning.'],
+    nyxo: ['Splat! Haha!', 'Oh that was messy. I loved it.', 'Do it again, do it again!'],
+    aurelia: ['Check the drops!', 'Ding ding! Pay day?'],
+    morvane: ['Another soul released.', 'It is quiet again.'],
+  },
+  kill_streak: {
+    kharos: ['{streak} KILLS! You are on FIRE!', 'MORE! GIVE ME MORE!'],
+    nyxo: ['{streak} in a row?! The gallery is losing its mind!'],
+    morvane: ['{streak} souls in a heartbeat. Impressive.'],
+    aurelia: ['A streak! My bets just paid off!'],
+  },
+  crit: {
+    kharos: ['THAT\'S A CRIT! Feel that?!', 'BOOM! Right in the soft spot!'],
+    aurelia: ['Lucky hit! I take full credit.'],
+    nyxo: ['Critical! Crunchy!'],
+    seraphel: ['A precise strike. Excellent.'],
+  },
+  hurt: {
+    kharos: ['Ha! It hit you! Hit it back harder!', 'Pain is just a suggestion. Keep going!'],
+    seraphel: ['Retreat if you must. Do not be reckless.'],
+    nyxo: ['Ouch! That looked like it hurt. Again?'],
+    morvane: ['Blood. Yours, this time.'],
+    aurelia: ['Careful, that costs more than gold.'],
+  },
+  low_hp: {
+    seraphel: ['Your HP is dangerously low! Drink a potion or retreat!'],
+    kharos: ['You are nearly dead and I LOVE it. But don\'t die. Yet.'],
+    nyxo: ['Ooh, near death! My favorite part!'],
+    morvane: ['I can hear it... the end approaches.'],
+    aurelia: ['Please, please use a potion. I have bets on you!'],
+  },
+  defeat: {
+    kharos: ['Pathetic! Get up and fight again!', 'You call that a fight? Get UP!'],
+    seraphel: ['A pity. Learn from it and try again.'],
+    nyxo: ['Hahaha! You died! Do it again!'],
+    morvane: ['Welcome, briefly. Death has missed you.'],
+    aurelia: ['I lost so much money on you...'],
+  },
+  level_up: {
+    kharos: ['LEVEL {level}! Now you\'re a REAL fighter!'],
+    seraphel: ['Level {level}. Open your System and spend your points wisely.'],
+    aurelia: ['Level {level}! The gods of luck smile on you.'],
+    nyxo: ['Ding! Level {level}! Pick something fun to upgrade.'],
+    morvane: ['You grow stronger. How... interesting.'],
+  },
+  draw: {
+    kharos: ['Now THAT is the sound I like. Draw steel!', 'Yes! Sword out! Time to carve something up!'],
+    seraphel: ['A drawn blade changes the fight. Use it well.'],
+    nyxo: ['Shiny sword! Stab someone!'],
+    morvane: ['Steel, ready for blood.'],
+  },
+  sheathe: {
+    seraphel: ['Sheathing your blade? Hands will have to do.'],
+    kharos: ['Sword away? Fists then. I approve either way.'],
+    nyxo: ['Back in the scabbard it goes~'],
+  },
+  fists: {
+    kharos: ['Fists?! Ha! Bold. I respect it.', 'Bare knuckles! Now THIS is a fight!'],
+    nyxo: ['No sword? Hahaha, you absolute madman.'],
+    seraphel: ['Your sword is on your back, you know. Press Q or the sword button.'],
+    morvane: ['Bare hands. Bone against bone.'],
+  },
+  loot: {
+    aurelia: ['Ooh, shiny. Grab it!', 'Every little bit counts, darling.'],
+    seraphel: ['Useful. Keep it.'],
+    kharos: ['Loot is for winners. You won.'],
+    nyxo: ['Free stuff! The best kind!'],
+  },
+  rare_loot: {
+    aurelia: ['WOW! A {item}! Did I do that? I think I did that!', 'A {item}!! Luck is on your side tonight!'],
+    kharos: ['A {item}! Equip it and break something!'],
+    seraphel: ['A {item}. Open your System and compare it with your gear.'],
+    nyxo: ['Ooh! {item}! Give it to me. No? Fine.'],
+    morvane: ['A {item}. Death carries its own gifts.'],
+  },
+  skill: {
+    seraphel: ['Rift Pulse: a fine use of your Mana.'],
+    nyxo: ['BOOM! Everything gets hit, I love it!'],
+    kharos: ['Blast them all!'],
+  },
+  potion: {
+    seraphel: ['Smart. A potion in time saves a life.'],
+    aurelia: ['Glug glug. Spend that gold, hon.'],
+    kharos: ['A potion? Weak! ...Fine, it works.'],
+  },
+  dodge: {
+    nyxo: ['Whoa! You dodged it! Lucky!'],
+    aurelia: ['Fortune favours you. It missed!'],
+    seraphel: ['Excellent reflexes. AGI pays off.'],
+  },
+  shrine: {
+    morvane: ['You touch the shrine. The shrine touches back.'],
+    seraphel: ['An old shrine. Its owner is long gone.'],
+    aurelia: ['No offering? Tight. Ha.'],
+    nyxo: ['Press it again. See what happens. Nothing? Ha!'],
+  },
+  title: {
+    seraphel: ['A title: "{item}". Your efforts are recognised.'],
+    kharos: ['"{item}"! They will sing of this!'],
+    aurelia: ['"{item}"! Wear it with pride.'],
+  },
+  idle: {
+    kharos: ['What are you waiting for?! Find something to hit!', 'My boredom is a physical thing right now.'],
+    nyxo: ['Hello? Is this thing on? Move!', 'Staring contest with a wall? You\'re winning.'],
+    seraphel: ['Take your time, but do not forget: monsters respawn when you leave.'],
+    aurelia: ['I could use some entertainment here...'],
+    morvane: ['Silence. I like it. But the others do not.'],
+  },
+  ambient: {
+    kharos: ['I bet a hundred gold coins you can\'t clear this floor.', 'Someone hit something already!'],
+    seraphel: ['Open the System (the S button) to spend points and manage gear.', 'A Hunter who studies their enemy lives longer.'],
+    nyxo: ['I am bored. Make something explode.', 'Pssst. Chat\'s watching you.'],
+    aurelia: ['Fortune favours the bold. And the lucky. Mostly the lucky.', 'The best loot is always in the next room.'],
+    morvane: ['Everything ends. Even dungeons.', 'The dark is not empty. Just quiet.'],
+  },
+};

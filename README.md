@@ -13,11 +13,29 @@ same Wi-Fi. A push to `main` also deploys to GitHub Pages (see .github/workflows
 
 ## Controls
 
+Play in **landscape**. Use the fullscreen button (top right) for the best view.
+
 - Move: WASD / arrows, or the left half of the screen on touch devices
 - Sprint: SHIFT, or the RUN button
-- Attack: SPACE or J, or the ATK button (auto-aims at the nearest enemy)
-- Interact: E, or the USE button (stand near the glowing shrine)
-- ESC / MENU button: back to the menu (progress is saved)
+- Attack: SPACE / J / left click, or the big ATTACK button. Fists by default
+- Draw / sheathe sword: Q, or the sword button. The sword is on the hero's back until drawn
+- Rift Pulse (area skill, costs MP): F, or the PULSE button
+- Potions: 1 (HP) and 2 (MP), or the HP / MP buttons
+- Rest at the shrine: E, or the USE button
+- **S button (top right)** or TAB / I: the System (status, inventory, the Gods)
+- Menu button or ESC: pause, settings, back to home
+
+## Folder guide
+
+    src/core/     config, settings, audio (made by code), fullscreen, input, save manager
+    src/game/     Game.js (loop, combat), Enemy.js (AI), dungeon.js + layout.js (the map), physics.js
+    src/art/      actors.js (models/animation), hero.js + heroSpec.js (hair, clothes, sword), textures.js
+    src/systems/  character.js (level, stats, inventory), gods.js (chat logic), loot.js
+    src/data/     enemies.js, items.js, gods.js (all the God lines)
+    src/ui/       hud, chat, systemWindow, menus, errors
+
+To change the dungeon edit `ROOMS`/`CORRIDORS` in `src/game/layout.js`. To add items edit
+`src/data/items.js`. To add God lines edit `src/data/gods.js`.
 
 ## Real 3D models
 
@@ -30,18 +48,3 @@ If a file is missing, a built-in stand-in is used. The menu shows which models l
 and which animations were recognised (idle, walk, run, attack, hit, death).
 Recommended free CC0 sources: Quaternius "Ultimate Monsters" (glTF) and
 "Universal Animation Library" (GLB).
-
-## Folder guide
-
-    src/core/     config, event bus, input (keyboard + touch), save manager
-    src/game/     Game.js (scene, camera, combat), Enemy.js (AI), world.js, physics.js
-    src/art/      actors.js (model loading + animation), procedural.js (stand-ins)
-    src/systems/  stats.js (levels, damage maths)
-    src/data/     enemies.js
-    src/ui/       hud.js
-    public/models real 3D model files
-
-## Saving
-
-Autosaves every few seconds, on level-up/kills, when leaving the game, and when the
-tab is hidden. The previous good save is kept as a backup.
