@@ -132,6 +132,7 @@ export class Game {
     this.kz = 0;
     this.dead = false;
     this.sprintLocked = false;
+    this.gait = 'walk';
     this.lastSprintAt = -9999;
     this.nextAttackAt = 0;
     this.attackEndAt = 0;
@@ -352,10 +353,14 @@ export class Game {
 
     // ---- movement ----
     if (moving) {
-      let speed = (sprinting ? PLAYER_BASE.sprintSpeed : PLAYER_BASE.walkSpeed) * st.moveMult;
+      // partial stick = walk, full stick = jog, RUN held = run (for both)
+      const gait = sprinting ? 'run' : mag >= 0.85 ? 'jog' : 'walk';
+      this.gait = gait;
+      let speed = PLAYER_BASE[gait === 'run' ? 'sprintSpeed' : gait === 'jog' ? 'jogSpeed' : 'walkSpeed'] * st.moveMult;
       if (attacking) speed *= 0.5;
-      p.x += (ix / Math.max(mag, 1) * Math.min(mag, 1)) * speed * dt;
-      p.z += (iz / Math.max(mag, 1) * Math.min(mag, 1)) * speed * dt;
+      const len = Math.max(mag, 1e-6);
+      p.x += (ix / len) * speed * dt;
+      p.z += (iz / len) * speed * dt;
       if (!attacking) this.yaw = lerpAngle(this.yaw, Math.atan2(ix, iz), 1 - Math.exp(-16 * dt));
     }
     // knock-back slide
@@ -400,9 +405,9 @@ export class Game {
     if (this.dead) state = 'death';
     else if (t < this.attackEndAt) state = this.attackState;
     else if (t < this.hitUntil) state = 'hit';
-    else if (moving) state = sprinting ? 'run' : 'walk';
+    else if (moving) state = this.gait;
     else state = st.armed ? 'swordIdle' : 'idle';
-    hero.setState(state, { timeScale: sprinting ? 1.1 : 1 });
+    hero.setState(state, { timeScale: state === 'walk' ? Math.max(0.6, Math.min(1, mag)) : 1 });
     hero.update(dt);
     // blink while briefly invulnerable
     hero.root.visible = !(t < this.invulnUntil && !this.dead && Math.floor(t / 70) % 2 === 0 && t - this.lastHurtAt < 700);

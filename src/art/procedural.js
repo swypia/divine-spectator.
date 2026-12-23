@@ -22,7 +22,7 @@ function pivot(x, y, z) {
   return g;
 }
 
-const ALIAS = { slash: 'attack', punch: 'attack', punch2: 'attack', cast: 'attack', swordIdle: 'idle' };
+const ALIAS = { jog: 'run', slash: 'attack', punch: 'attack', punch2: 'attack', cast: 'attack', swordIdle: 'idle' };
 
 class Base {
   constructor() {

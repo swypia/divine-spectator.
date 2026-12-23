@@ -4,7 +4,9 @@
 export const CELL = 2; // size of one dungeon grid cell in metres
 
 export const PLAYER_BASE = {
-  walkSpeed: 3.7,
+  walkSpeed: 2.7, // joystick pushed partway (or a gentle tilt)
+  jogSpeed: 4.4, // joystick pushed all the way
+
   sprintSpeed: 6.2,
   sprintDrain: 22, // stamina per second while sprinting
   staminaRegen: 20, // stamina per second when resting
